@@ -74,8 +74,8 @@ def _extract_depth(name: str, default: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "链网E判"
-    app_version: str = "9.9.4"
-    build_id: str = "20260802.15"
+    app_version: str = "9.9.5"
+    build_id: str = "20260802.16"
     cache_schema_version: str = "45"
     python_version: str = PYTHON_VERSION
     python_supported: bool = PYTHON_SUPPORTED

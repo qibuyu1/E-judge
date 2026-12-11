@@ -1160,6 +1160,56 @@ def _sanitize_decision_cards(
     return cards[:8]
 
 
+_FACT_CLAIM_KEYWORDS = ("失信被执行人", "限制高消费", "股权冻结", "被执行人")
+# 一条真实记录至少带一个具体要素：案号、执行标的、执行法院、冻结金额、日期。
+# 只有栏目标题（天眼查 0 条记录时也照样显示这些标题）过不了这一关。
+_FACT_ELEMENT_RE = re.compile(
+    r"案号|执行标的|执行法院|执行裁定|执行依据|立案|限制消费令|限消令|"
+    r"冻结(?:金额|股权|数额|期限)|被冻结|轮候冻结|"
+    r"[（(]\d{4}[）)][^\s，。；）]{0,18}号|"
+    r"\d+(?:\.\d+)?\s*万元|"
+    r"\d{4}[-/年]\d{1,2}[-/月]\d{1,2}"
+)
+_FACT_UNVERIFIED_NOTE = "仅命中来源栏目标题，未见具体案件要素，需人工核验后采信"
+
+
+def _verify_decision_fact_claims(
+    cards: List[Dict[str, Any]],
+    sources: Sequence[SearchSource],
+) -> tuple[List[Dict[str, Any]], List[str]]:
+    """诉讼、执行、限高、股权冻结这四类断言必须在引用来源里找到具体案件要素。
+
+    真实案例：查「中国石油天然气股份有限公司」时，模型把天眼查「司法风险」区块的
+    栏目标题当成了事实，写出「公开信息显示公司被列为失信被执行人，但具体案号、
+    金额及执行状态未披露」——它自己都承认没有具体要素，却仍然进了决策卡。这类
+    断言会直接把授信判断带偏，所以没有具体要素的一律降级到 low 并标注原因，
+    而不是静默删掉（删掉就看不见"模型想说什么、缺什么"了）。
+    """
+    by_id = {source.id: source for source in sources}
+    verified: List[Dict[str, Any]] = []
+    notes: List[str] = []
+    for card in cards:
+        claim = f"{card.get('title', '')}{card.get('summary', '')}"
+        keyword = next((word for word in _FACT_CLAIM_KEYWORDS if word in claim), None)
+        if keyword is None:
+            verified.append(card)
+            continue
+        texts = [
+            f"{by_id[sid].title or ''} {by_id[sid].text or ''}"
+            for sid in card.get("source_ids") or []
+            if sid in by_id
+        ]
+        if any(keyword in text and _FACT_ELEMENT_RE.search(text) for text in texts):
+            verified.append(card)
+            continue
+        downgraded = dict(card)
+        downgraded["severity"] = "low"
+        downgraded["verification"] = _FACT_UNVERIFIED_NOTE
+        verified.append(downgraded)
+        notes.append(f"{card.get('title', '')}：{_FACT_UNVERIFIED_NOTE}")
+    return verified, notes
+
+
 def _cached_report_payload(cached: Dict[str, Any]) -> Dict[str, Any]:
     """Mark a cached report as a hit without touching its provenance.
 
@@ -1621,6 +1671,9 @@ async def research_company(
     if not decision_cards:
         decision_cards = _build_decision_cards(extraction, risk)
     decision_cards = _cap_decision_cards_to_overall(decision_cards, risk.risk_level)
+    decision_cards, fact_notes = _verify_decision_fact_claims(decision_cards, sources)
+    for note in fact_notes:
+        trace.append(_trace("决策核验", note, "降级"))
     findings = [f"{card['title']}：{card['summary']}" for card in decision_cards]
     recommendations = [card["action"] for card in decision_cards]
     trace.append(_trace("决策分析", f"形成{len(decision_cards)}组一一对应的风险与建议"))
