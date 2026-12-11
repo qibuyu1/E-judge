@@ -1,6 +1,6 @@
 "use strict";
 
-const CHAIN_BUILD_ID = "20260802.7"; // compatibility: 20260802.5
+const CHAIN_BUILD_ID = "20260802.8"; // compatibility: 20260802.5
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -664,7 +664,7 @@ function drawGraph() {
     const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
     const label = String(edge.relation || '关联');
     const labelWidth = Math.max(58, Math.min(220, Array.from(label).length * 15 + 24));
-    return `<g class="graph-edge-group ${cls} ${graph.showEdgeLabels ? 'labels-on' : 'labels-off'}" data-edge-id="${edge.id}" data-relation="${escapeHTML(label)}">
+    return `<g class="graph-edge-group ${cls} ${graph.showEdgeLabels ? 'labels-on' : 'labels-off'}" data-edge-id="${escapeHTML(edge.id)}" data-relation="${escapeHTML(label)}">
       <line class="graph-edge ${cls}" x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" stroke-width="${1.4 + Number(edge.weight || .5) * 2.9}"/>
       ${graph.showEdgeLabels ? `<g class="edge-label-wrap" transform="translate(${mx} ${my})"><rect x="${-labelWidth / 2}" y="-13" width="${labelWidth}" height="25" rx="9"/><text class="edge-label" y="4" text-anchor="middle">${escapeHTML(label)}</text></g>` : ''}
     </g>`;
@@ -701,7 +701,7 @@ function applyGraphVisibility() {
   });
   state.graph.edges.forEach((edge) => {
     const endpointMatch = visibleNodeIds.has(edge.source) && visibleNodeIds.has(edge.target);
-    const el = $(`[data-edge-id="${edge.id}"]`, $('#riskGraph'));
+    const el = $(`[data-edge-id="${escapeHTML(edge.id)}"]`, $('#riskGraph'));
     if (el) {
       el.classList.toggle('hidden-edge', !endpointMatch);
       el.querySelectorAll('line,text,rect').forEach((part) => part.classList.toggle('dimmed', !endpointMatch));

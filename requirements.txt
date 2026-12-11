@@ -1,14 +1,12 @@
 # 解释器要求：Python >= 3.11（web_app 使用 asyncio.timeout；3.10 会让所有
 # DeepSeek 调用失败并静默退化为规则兜底，报告内容不可信）。
+# 只列 Web 服务真正 import 的包；旧版 pipeline/ 的依赖见 pipeline/requirements.txt。
 fastapi>=0.115,<1
 uvicorn[standard]>=0.30,<1
 pydantic>=2.8,<3
 python-dotenv>=1.0,<2
 openai>=1.50,<3
 httpx>=0.27,<1
-networkx>=3.3,<4
-jsonschema>=4.23,<5
-neo4j>=5.23,<7
 pytest>=8.2,<9
 
 # Free A-share code/name resolver; the app gracefully falls back when unavailable.

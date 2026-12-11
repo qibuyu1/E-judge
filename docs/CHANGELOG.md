@@ -1,8 +1,15 @@
 # 链网E判 变更记录
 
-本文件汇总历史版本变更（v9.2 → v9.8.2）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
+本文件汇总历史版本变更（v9.2 → v9.8.4）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
 
 ---
+
+## v9.8.4 · 依赖清单只留真正 import 的包、图谱边 id 补齐转义、版本号不再漂移
+
+- **删掉三个白装的依赖**（审计 21）。`requirements.txt` 声明了 `networkx`、`jsonschema`，但整个仓库（含测试、工具、脚本）零 import；`neo4j` 只有旧版 `pipeline/03_graph_neo4j/neo4j_loader.py` 用，而 `pipeline/` 不参与 Web 服务。现在 Web 服务的依赖清单里只留真正 import 的包，`neo4j` 挪到新增的 `pipeline/requirements.txt`。装服务和 `pip install -r requirements.txt` 都少三个包、少三次升级负担。
+- **图谱边 id 补齐转义**。`frontend/report.js` 里 `data-edge-id="${edge.id}"` 是全文件唯一一处没走 `escapeHTML()` 的模板插值，其余插值（节点名、来源标题、冲突说明等）早就统一转义过了。顺手对齐，避免以后边 id 里带引号时撑破属性。
+- **版本号不再漂移**。`web_app/config.py` 的 `app_version` 停在 `9.8.3`，而 `docs/CHANGELOG.md` 与 `README.md` 已经写到 9.8.3 之后——`/api/config` 报出来的版本和文档对不上。现在对齐到 `9.8.4`，并加了一条测试：`config.app_version` 必须等于 `docs/CHANGELOG.md` 最新条目的版本号，漂移会直接测红。
+- **依赖清单也有测试了**。新增 `tests/test_v984_dependency_hygiene.py`：扫描仓库里所有 `import`/`from`，`requirements.txt` 里每个包都必须真的被 import 过；`pipeline/requirements.txt` 声明的 `neo4j` 必须在 `pipeline/` 里确实被用到。以后误加死依赖会直接测红。
 
 ## v9.8.3 · 内网多人用必须带令牌、配置拼错了直接报错（审计 10/30）
 
