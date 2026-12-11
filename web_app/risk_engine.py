@@ -224,52 +224,62 @@ def _contextual_cap(text: str, amount_yuan: float = 0.0) -> float:
     is_normal = any(token in value for token in NORMAL_OPERATION_WORDS) and not has_adverse
     if is_normal:
         return 22.0
+    caps: List[float] = []
     if "担保" in value or "保证" in value:
         if _has_active(value, ("违规担保", "担保代偿", "代偿", "逾期", "违约", "无反担保", "超额担保", "资不抵债")):
-            return 92.0
-        if amount_yuan >= 1_000_000_000:
-            return 62.0
-        if amount_yuan >= 100_000_000:
-            return 52.0
-        return 30.0
+            caps.append(92.0)
+        elif amount_yuan >= 1_000_000_000:
+            caps.append(62.0)
+        elif amount_yuan >= 100_000_000:
+            caps.append(52.0)
+        else:
+            caps.append(30.0)
     if "关联交易" in value or "关联方交易" in value:
         if _has_active(value, ("循环交易", "资金占用", "非经营性占用", "利益输送", "非公允", "定价异常", "违规")):
-            return 92.0
-        return 24.0
+            caps.append(92.0)
+        else:
+            caps.append(24.0)
     if any(token in value for token in ("诉讼", "仲裁", "纠纷")):
         if amount_yuan >= 100_000_000 or "重大" in value:
-            return 86.0
-        if amount_yuan >= 10_000_000:
-            return 70.0
-        return 48.0
+            caps.append(86.0)
+        elif amount_yuan >= 10_000_000:
+            caps.append(70.0)
+        else:
+            caps.append(48.0)
     if "被执行" in value or "执行标的" in value:
         if amount_yuan >= 100_000_000:
-            return 92.0
-        if amount_yuan >= 10_000_000:
-            return 82.0
-        return 72.0
+            caps.append(92.0)
+        elif amount_yuan >= 10_000_000:
+            caps.append(82.0)
+        else:
+            caps.append(72.0)
     if "股权冻结" in value or ("冻结" in value and "股权" in value):
-        return 78.0 if _has_active(value, ("控股股东", "实际控制人", "控制权", "高比例")) else 66.0
+        caps.append(78.0 if _has_active(value, ("控股股东", "实际控制人", "控制权", "高比例")) else 66.0)
     if "质押" in value:
-        return 76.0 if _has_active(value, ("高比例", "平仓", "控制权", "爆仓")) else 38.0
+        caps.append(76.0 if _has_active(value, ("高比例", "平仓", "控制权", "爆仓")) else 38.0)
     if _has_active(value, ("重大税收违法",)):
-        return 90.0
+        caps.append(90.0)
     if "欠税" in value:
         if _has_active(value, ("重大", "大额", "长期", "持续", "尚未缴纳", "追缴")) or amount_yuan >= 100_000_000:
-            return 72.0
-        return 46.0
+            caps.append(72.0)
+        else:
+            caps.append(46.0)
     if _has_active(value, ("吊销许可证", "停产整顿")):
-        return 88.0
+        caps.append(88.0)
     if "安全生产事故" in value or "环境处罚" in value or "环保处罚" in value:
-        return 82.0 if _has_active(value, ("重大", "严重", "重复", "停产", "死亡", "刑事")) else 55.0
+        caps.append(82.0 if _has_active(value, ("重大", "严重", "重复", "停产", "死亡", "刑事")) else 55.0)
     if "行政处罚" in value or "监管措施" in value or "监管关注" in value:
-        return 76.0 if _has_active(value, ("重大", "严重", "重复处罚", "立案调查", "欺诈", "虚假")) else 52.0
+        caps.append(76.0 if _has_active(value, ("重大", "严重", "重复处罚", "立案调查", "欺诈", "虚假")) else 52.0)
     if _has_active(value, ("控制权变更", "控制权争议", "实际控制人变更")):
-        return 60.0
+        caps.append(60.0)
     if any(token in value for token in ("股权变动", "股东变更", "增持", "减持", "股份转让")):
-        return 28.0
+        caps.append(28.0)
     if "经营异常" in value:
-        return 48.0
+        caps.append(48.0)
+    # 一句话里常同时出现多个主题（例如"关联交易纠纷引发诉讼"）。逐条收集候选上限
+    # 再取最严的一条，否则先命中的宽松分支会把后面更重的事实盖掉。
+    if caps:
+        return max(caps)
     return 100.0 if has_adverse else 58.0
 
 
@@ -513,8 +523,25 @@ def _extract_amount_from_text(text: str) -> Optional[float]:
     return float(match.group(1)) * _amount_multiplier(match.group(2))
 
 
+PRIOR_PERIOD_WORDS = ("上年", "去年", "同期", "同比", "较上期", "上期")
+
+
+def _current_period_clauses(text: str) -> str:
+    """Keep only clauses that talk about the current period.
+
+    "净利润1.2亿元，上年同期亏损" describes a profitable year; the loss belongs to
+    the comparison period.  Judging the whole sentence together turned every such
+    disclosure into a current-year loss.
+    """
+    clauses = [item.strip() for item in CLAUSE_SPLIT_RE.split(text or "") if item.strip()]
+    current = [item for item in clauses if not any(token in item for token in PRIOR_PERIOD_WORDS)]
+    return "，".join(current)
+
+
 def _is_negative_value(text: str) -> bool:
-    value = text or ""
+    value = _current_period_clauses(text)
+    if not value:
+        return False
     if re.search(r"(?:不|未|无|没有).{0,5}(?:亏损|为负|负值|负增长)", value):
         return False
     # A negative同比/增长率 is not the same as a negative balance or a loss.
@@ -920,6 +947,16 @@ def _personalized_suggestions(
         "disclosure": "针对“{evidence}”，回看最新法定公告和审计原文，确认整改进度、会计影响及是否仍在持续。",
         "business": "结合“{evidence}”，补做未来12个月现金流、债务到期和授信敞口压力测试。",
     }
+    # 分档结论先落位：它是这份清单里唯一代表"批不批、怎么批"的动作，
+    # 排在维度建议之后会被 _unique_text(..., 3) 截断掉。
+    company = extraction.profile.short_name or extraction.profile.company_name or "该企业"
+    if grade == "高":
+        suggestions.append(f"在{company}完成重大事项核验并落实抵质押、保证或回款闭环前，暂停新增无保障信用敞口。")
+    elif grade == "中":
+        suggestions.append(f"对{company}采用有条件准入：控制额度和期限，并将财务、司法及控制权变化设为收紧条件。")
+    else:
+        suggestions.append(f"可按常规流程审查{company}，但最终额度仍以最新征信、审计报表和现金流覆盖情况为准。")
+
     for item in ranked_dimensions:
         if item.score < 18:
             continue
@@ -936,14 +973,6 @@ def _personalized_suggestions(
     if completeness < 0.78 and missing:
         fields = "、".join(missing[:3])
         suggestions.append(f"本次公开资料仍缺少{fields}；建议向企业补件并与法定披露交叉验证后再确定额度或账期。")
-
-    company = extraction.profile.short_name or extraction.profile.company_name or "该企业"
-    if grade == "高":
-        suggestions.append(f"在{company}完成重大事项核验并落实抵质押、保证或回款闭环前，暂停新增无保障信用敞口。")
-    elif grade == "中":
-        suggestions.append(f"对{company}采用有条件准入：控制额度和期限，并将财务、司法及控制权变化设为收紧条件。")
-    else:
-        suggestions.append(f"可按常规流程审查{company}，但最终额度仍以最新征信、审计报表和现金流覆盖情况为准。")
 
     if not any("持续监测" in item or "定期" in item for item in suggestions):
         suggestions.append("建立季度级司法、经营、担保和关联交易监测；出现新增执行、逾期或控制权变化时立即复评。")
@@ -1004,6 +1033,7 @@ def _build_credit_judgment(
     severe_text = " ".join(
         [f"{item.category} {item.title} {item.description}" for item in extraction.risk_signals]
         + [f"{item.event_type} {item.title} {item.description}" for item in extraction.judicial_events]
+        + [f"{item.metric} {item.value}" for item in extraction.annual_facts]
     )
     if not any(token in severe_text for token in ("失信", "债务违约", "破产", "无法表示意见", "重大资金占用")):
         mitigants.append("现有公开证据未形成失信、破产或重大违约等灾难性风险闭环")

@@ -1,4 +1,4 @@
-# 链网E判 v9.7.2
+# 链网E判 v9.8.0
 
 面向银行对公授信与企业合作审查的企业公开信息、关联关系、经营偿债与履约风险分析系统。
 输入企业名称或股票代码，系统检索公开证据、抽取结构化事实、构建关联图谱，输出低/中/高三档风险结论与审查建议。
@@ -95,7 +95,7 @@ python -m pytest -q
 - `docs/risk-scoring.md`：风险评分规则与外部基准审计。
 - `docs/data-accuracy.md`：数据来源与准确性边界。
 - `docs/api-and-video.md`：API 与首页视频配置。
-- `docs/CHANGELOG.md`：历次版本变更（v9.2 → v9.7.2）。
+- `docs/CHANGELOG.md`：历次版本变更（v9.2 → v9.8.0）。
 - `docs/release-notes-8.4.1.md`、`docs/architecture-and-deployment-v8.4.1.docx`：历史版本资料。
 
 用户提供的 `benchmark.xlsx` 不随项目分发、不在运行时读取，也不存在按企业名称查人工等级并强制改分的逻辑。
