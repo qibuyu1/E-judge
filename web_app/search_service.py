@@ -145,13 +145,23 @@ def _is_public_url(url: str) -> bool:
     return not blocked
 
 
+def _host_matches(hostname: str, fragment: str) -> bool:
+    """Domain-label match, so ``gov.cn.evil.com`` is not ``gov.cn``.
+
+    A bare substring test let ``fakesse.com.cn`` collect the ``sse.com.cn`` score
+    and ``cninfo.com.cn.attacker.io`` collect the official one.
+    """
+    label = fragment.lstrip(".")
+    return hostname == label or hostname.endswith("." + label)
+
+
 def _reliability(url: str) -> float:
     hostname = _host(url)
     for fragment, score in HIGH_TRUST_HOST_PARTS.items():
-        if fragment in hostname:
+        if _host_matches(hostname, fragment):
             return score
     for fragment, score in BUSINESS_DATA_HOST_PARTS.items():
-        if fragment in hostname:
+        if _host_matches(hostname, fragment):
             return score
     if hostname.endswith(".edu.cn"):
         return 0.82

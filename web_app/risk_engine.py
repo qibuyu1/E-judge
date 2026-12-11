@@ -140,6 +140,23 @@ def _clause_prefix(text: str, position: int, limit: int = 24) -> str:
     return text[max(start, position - limit):position]
 
 
+_AUDIT_NON_CLEAN_TOKENS = (
+    "非标准", "非标", "带强调事项", "带持续经营", "无法表示意见", "否定意见",
+)
+
+
+def _audit_opinion_is_clean(text: str) -> bool:
+    """「无保留意见」是干净意见，「非标准／带强调事项段的无保留意见」不是。
+
+    Substring matching alone read every one of them as a clean bill of health,
+    which is the exact opposite for the non-standard ones.
+    """
+    value = text or ""
+    if "无保留意见" not in value:
+        return False
+    return not any(token in value for token in _AUDIT_NON_CLEAN_TOKENS)
+
+
 def _keyword_is_negated(text: str, keyword: str) -> bool:
     """A denial only counts inside the keyword's own clause and only before it.
 
@@ -152,6 +169,9 @@ def _keyword_is_negated(text: str, keyword: str) -> bool:
         return True
     for match in matches:
         before = _clause_prefix(value, match.start())
+        # 「无保留意见」是一个审计术语，其中的「无」不是对「保留意见」的否定。
+        if keyword.startswith("保留") and before.endswith("无"):
+            before = before[:-1]
         if any(token in before for token in NEGATION_WORDS):
             continue
         if any(before.endswith(token) for token in INLINE_DENIALS):
@@ -422,7 +442,7 @@ def _financial_distress_meta(extraction: ResearchExtraction) -> Dict[str, object
                 families.add("liquidity")
         if "毛利率" in value and pct is not None and pct < 5:
             families.add("margin")
-        if _has_active(value, ("保留意见",)) and not _has_active(value, ("标准无保留意见", "无保留意见")):
+        if _has_active(value, ("保留意见",)) and not _audit_opinion_is_clean(value):
             families.add("audit")
     persistent = len(loss_years) >= 2 or len(cash_years) >= 2
     compound = len(families) >= 2 and persistent
@@ -617,7 +637,10 @@ def _financial_health_observations(extraction: ResearchExtraction) -> List[Tuple
         if active_debt_terms:
             observations.append((92.0 * _status_factor(text), f"偿债异常：{text}", sources))
         severe_audit = [term for term in ("无法表示意见", "否定意见") if term in text and not _keyword_is_negated(text, term)]
-        moderate_audit = [term for term in ("保留意见", "带强调事项") if term in text and not _keyword_is_negated(text, term)]
+        moderate_audit = [] if _audit_opinion_is_clean(text) else [
+            term for term in ("非标准无保留意见", "保留意见", "带强调事项")
+            if term in text and not _keyword_is_negated(text, term)
+        ]
         if severe_audit:
             observations.append((96.0 * _status_factor(text), f"审计意见重大异常：{text}", sources))
         elif moderate_audit:
@@ -1098,7 +1121,7 @@ def _annual_fact_health_flags(extraction: ResearchExtraction) -> Dict[str, bool]
         text = f"{fact.metric} {fact.value}"
         if _status_factor(text) <= 0:
             continue
-        if any(token in text for token in ("标准无保留意见", "无保留意见")) and not any(token in text for token in ("无法表示意见", "否定意见", "保留意见（", "保留意见,")):
+        if _audit_opinion_is_clean(text):
             flags["clean_audit"] = True
         if _has_active(text, ("无法表示意见", "否定意见")):
             flags["severe_audit"] = True
@@ -1309,7 +1332,7 @@ def _evidence_grade_caps(
         text = f"{fact.metric} {fact.value}"
         effective = _score_text(text, 30) * fact.confidence * _status_factor(text)
         inspect_medium(text, effective, source_ids=fact.source_ids, structured=True)
-        if _has_active(text, ("保留意见",)) and not _has_active(text, ("标准无保留意见", "无保留意见")):
+        if _has_active(text, ("保留意见",)) and not _audit_opinion_is_clean(text):
             medium_families.add("audit")
 
     financial_high = bool(financial_meta["severe"]) or (
