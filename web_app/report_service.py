@@ -984,6 +984,45 @@ def _set_profile_field(profile: CompanyProfile, field_name: str, value: str | No
     )
 
 
+_CONTROLLING_SHAREHOLDER_MIN_RATIO = 20.0
+
+
+def _backfill_controlling_shareholder(
+    extraction: ResearchExtraction,
+    sources: Sequence[SearchSource],
+) -> bool:
+    """结构化股东档案里第 1 名持股够高时，把它补成控股股东。
+
+    数据早就在报告里了——HOLDER 来源正文写着「第1名：深圳市地铁集团有限公司，持股比例27.18%」，
+    但档案字段一直空着，报告只能说「控股股东：待核验」。只认结构化股东来源：网页正文里的
+    股东名单经常是历史报告或者别的公司，拿来定控股股东会把关系网认错人。
+    门槛取 20%——第一大股东持股不到两成时谈不上控制，宁可留空。
+    """
+    profile = extraction.profile
+    if getattr(profile, "controlling_shareholder", None):
+        return False
+    best_ratio = 0.0
+    best_name = ""
+    best_source_id = ""
+    for source in sources:
+        if getattr(source, "source_type", "") != "structured_listed_shareholders":
+            continue
+        text = getattr(source, "text", "") or ""
+        name_match = re.search(r"第1名：([^，；。]+)", text)
+        ratio_match = re.search(r"第1名：[^；。]*?持股比例([\d.]+)%", text)
+        if not name_match:
+            continue
+        ratio = float(ratio_match.group(1)) if ratio_match else 0.0
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best_name = name_match.group(1).strip()
+            best_source_id = getattr(source, "id", "") or ""
+    if not best_name or best_ratio < _CONTROLLING_SHAREHOLDER_MIN_RATIO:
+        return False
+    _set_profile_field(profile, "controlling_shareholder", best_name, [best_source_id], 0.94)
+    return bool(profile.controlling_shareholder)
+
+
 def _relation_counterparty(profile: CompanyProfile, source_name: str, target_name: str) -> str:
     def norm(value: str | None) -> str:
         return re.sub(r"\s+", "", value or "").lower()
@@ -1839,6 +1878,9 @@ async def research_company(
         raise ResearchUnavailableError("无法从公开来源稳定核验该企业主体，请输入更完整的企业名称或代码。", code="IDENTITY_NOT_VERIFIED")
 
     # 缓存会把来源正文剥成 title+url，所以落地校验只能在这个内存态做。
+    if _backfill_controlling_shareholder(extraction, sources):
+        extraction.missing_fields = [item for item in extraction.missing_fields if item.strip() != "控股股东"]
+        trace.append(_trace("档案补全", "用结构化股东档案补全控股股东", "完成"))
     for field in _verify_profile_grounding(extraction, sources):
         label = _PROFILE_FIELD_LABELS[field]
         extraction.missing_fields.append(f"{label}（来源原文未出现，已清空待核验）")
