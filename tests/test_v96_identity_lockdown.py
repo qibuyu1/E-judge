@@ -6,8 +6,15 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from web_app.evidence_parser import _issuer_legal_name, deterministic_identity
-from web_app.listed_profile_resolver import ListedCompanyProfile, _fill_profile_from_visible_text
+from web_app.listed_profile_resolver import (
+    ListedCompanyProfile,
+    _fill_profile_from_visible_text,
+    _market,
+    _tonghuashun_profile,
+)
 from web_app.profile_quality import profile_value_quality
 from web_app.query_utils import parse_entity_query
 from web_app.schemas import SearchSource
@@ -78,3 +85,65 @@ def test_issuer_legal_name_binds_the_name_next_to_the_code():
     # 同一处 -len 决胜也在 _issuer_legal_name 里，证券代码兜底取法定全称时会踩。
     name, _source_ids, _confidence = _issuer_legal_name(VALID_CREDIT, "华鼎", [_credit_source()])
     assert name == TARGET_NAME
+
+
+def test_non_stock_six_digit_code_has_no_market():
+    # 113xxx 是可转债、510xxx 是 ETF，都不是 A 股股票代码。
+    # 旧实现把认不出的代码一律当北交所，于是会给转债/基金拼出 0.113001 这样的行情地址。
+    assert _market("113001") == ("", "")
+    assert _market("510300") == ("", "")
+
+
+def test_stock_code_market_mapping_unchanged():
+    assert _market("600000") == ("SH", "1")
+    assert _market("000001") == ("SZ", "0")
+    assert _market("830799") == ("BJ", "0")
+
+
+class _PageClient:
+    """只回一页固定 HTML 的 httpx.AsyncClient 替身。"""
+
+    def __init__(self, page: str) -> None:
+        self._page = page
+
+    async def get(self, url: str, **_kwargs: object) -> object:
+        return type("_Response", (), {"status_code": 200, "text": self._page})()
+
+
+# 同花顺按代码分站，但请求出错时会返回别家公司的页；这里整页都在讲中国建筑(601668)。
+_OTHER_COMPANY_PAGE = """
+<html><head><title>中国建筑(601668)公司资料</title></head><body>
+公司名称：中国建筑股份有限公司
+证券代码：601668
+法人代表：郑学选
+注册资本：416199.016万人民币
+成立日期：2007-12-10
+注册地址：北京市海淀区三里河路15号
+办公地址：北京市海淀区三里河路15号中建大厦
+经营状态：存续
+所属行业：建筑装饰
+控股股东：中国建筑集团有限公司
+实际控制人：国务院国有资产监督管理委员会
+公司网址：www.cscec.com
+产品名称：房屋建筑工程、基础设施建设与投资、房地产开发与投资、勘察设计
+统一社会信用代码：91110000710935082F
+经营范围：国内外土木工程、房屋建筑工程、市政工程、公路工程的勘察、设计、施工、安装与咨询；
+承担我国对外经济援助项目；房地产开发经营；实业投资；进出口业务；机械设备租赁；
+工程技术研发与技术服务；工程总承包；项目管理；物业管理；建筑材料销售。
+公司简介：中国建筑股份有限公司是全球最大的投资建设集团之一，业务覆盖房屋建筑、基础设施、
+房地产开发与投资、勘察设计等板块，连续多年位居《财富》世界五百强前列，经营区域遍布
+境内全部省、自治区、直辖市以及境外一百多个国家和地区，拥有建筑工程施工总承包特级资质。
+</body></html>
+"""
+
+
+def test_tonghuashun_rejects_page_of_another_company():
+    # 查询 600000（浦发银行）时拿回中国建筑的整套档案，会被标成 verified=True，
+    # 因为这个分支把入参 code 直接写进了 profile.stock_code，验证等于拿入参和它自己比。
+    assert asyncio.run(_tonghuashun_profile("600000", _PageClient(_OTHER_COMPANY_PAGE))) is None
+
+
+def test_tonghuashun_accepts_page_of_the_requested_company():
+    profile = asyncio.run(_tonghuashun_profile("601668", _PageClient(_OTHER_COMPANY_PAGE)))
+    assert profile is not None
+    assert profile.company_name == "中国建筑股份有限公司"

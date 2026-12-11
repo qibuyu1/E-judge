@@ -156,15 +156,24 @@ def _rows(payload: Any) -> list[dict[str, Any]]:
 
 
 def _market(code: str) -> tuple[str, str]:
+    """返回 (交易所前缀, 东方财富 market)。认不出的号段给 ("", "")，调用方必须先判空。
+
+    原实现把认不出的代码一律当北交所，于是 113xxx 可转债、510xxx ETF 也会被拼出
+    0.113001 这种行情地址，去问一家根本不存在的公司。
+    """
     if code.startswith(("60", "68", "90")):
         return "SH", "1"
     if code.startswith(("00", "20", "30")):
         return "SZ", "0"
-    return "BJ", "0"
+    if code.startswith(("43", "83", "87", "88", "92")):
+        return "BJ", "0"
+    return "", ""
 
 
 async def _eastmoney_profile(code: str, client: httpx.AsyncClient) -> Optional[ListedCompanyProfile]:
     prefix, _ = _market(code)
+    if not prefix:
+        return None
     endpoints = [
         (
             "https://datacenter.eastmoney.com/securities/api/data/v1/get",
@@ -355,6 +364,14 @@ async def _tonghuashun_profile(code: str, client: httpx.AsyncClient) -> Optional
             if response.status_code != 200 or len(response.text) < 500:
                 continue
             page = response.text
+            # 同花顺按代码分站，但请求出错时会回落到别家公司的页：查询 600000 拿回中国建筑的整套档案，
+            # 而下面 profile.stock_code 又直接写入参 code，下游 verified 就变成永远为真。
+            declared = _label_value(page, ("证券代码", "股票代码"), 12)
+            if declared:
+                if declared[:6] != code:
+                    continue
+            elif code not in page:
+                continue
             profile = ListedCompanyProfile(
                 stock_code=code,
                 short_name=_label_value(page, ("股票简称", "证券简称", "公司简称"), 40),
@@ -394,6 +411,8 @@ async def _tonghuashun_profile(code: str, client: httpx.AsyncClient) -> Optional
 
 async def _eastmoney_quote(code: str, client: httpx.AsyncClient) -> Optional[ListedCompanyProfile]:
     _, market = _market(code)
+    if not market:
+        return None
     try:
         response = await client.get(
             "https://push2.eastmoney.com/api/qt/stock/get",
