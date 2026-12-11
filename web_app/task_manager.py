@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from typing import Any, Dict, Optional
@@ -39,6 +40,10 @@ def user_safe_error(exc: BaseException) -> str:
 class TaskManager:
     def __init__(self) -> None:
         self._states: Dict[str, TaskState] = {}
+        self._finished_at: Dict[str, float] = {}
+        # create_task 的返回值必须被持有：事件循环只保留弱引用，
+        # 否则任务可能在执行途中被 GC（审计 22）。
+        self._tasks: set[asyncio.Task] = set()
         self._lock = Lock()
         self._semaphore = asyncio.Semaphore(settings.task_workers)
 
@@ -47,8 +52,29 @@ class TaskManager:
         state = TaskState(task_id=task_id, status="queued", progress=0, stage="等待处理", message="任务已进入队列")
         with self._lock:
             self._states[task_id] = state
-        asyncio.create_task(self._run(task_id, query, force_refresh))
+        task = asyncio.create_task(self._run(task_id, query, force_refresh))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
         return state
+
+    def _mark_finished(self, task_id: str, timestamp: float) -> None:
+        with self._lock:
+            if task_id in self._states:
+                self._finished_at[task_id] = timestamp
+
+    def prune_states(self, now: float | None = None) -> int:
+        """清掉完成/失败超过 TTL 的任务状态（审计 22）。"""
+        moment = time.monotonic() if now is None else now
+        ttl_seconds = settings.task_state_ttl_minutes * 60
+        removed = 0
+        with self._lock:
+            for task_id, finished_at in list(self._finished_at.items()):
+                if moment - finished_at < ttl_seconds:
+                    continue
+                self._finished_at.pop(task_id, None)
+                if self._states.pop(task_id, None) is not None:
+                    removed += 1
+        return removed
 
     async def _run(self, task_id: str, query: str, force_refresh: bool) -> None:
         async with self._semaphore:
@@ -120,6 +146,9 @@ class TaskManager:
                     error_code=error_code,
                     report_id=failure_report_id,
                 )
+            finally:
+                # 记下完成时刻，好让 prune_states 能按 TTL 回收（审计 22）。
+                self._mark_finished(task_id, time.monotonic())
 
     def _update(self, task_id: str, **changes: Any) -> None:
         with self._lock:

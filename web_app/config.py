@@ -74,8 +74,8 @@ def _extract_depth(name: str, default: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "链网E判"
-    app_version: str = "9.8.5"
-    build_id: str = "20260802.9"
+    app_version: str = "9.8.6"
+    build_id: str = "20260802.10"
     cache_schema_version: str = "45"
     python_version: str = PYTHON_VERSION
     python_supported: bool = PYTHON_SUPPORTED
@@ -141,6 +141,10 @@ class Settings:
     listed_profile_resolver_enabled: bool = _as_bool("LISTED_PROFILE_RESOLVER_ENABLED", True)
 
     cache_ttl_hours: int = _as_int("CACHE_TTL_HOURS", 168, 1, 720)
+    # 历史表不设上限就会一直长：每份报告约 51 KB，一年几千单就是几百 MB。
+    history_max_rows: int = _as_int("HISTORY_MAX_ROWS", 500, 20, 5000)
+    # 完成/失败的任务状态多久后从内存里清掉。
+    task_state_ttl_minutes: int = _as_int("TASK_STATE_TTL_MINUTES", 180, 5, 10080)
     cache_db_path: Path = ROOT / os.getenv("CACHE_DB_PATH", "runtime/cache/research_cache.db")
     task_workers: int = _as_int("TASK_WORKERS", 6, 1, 16)
     log_level: str = os.getenv("LOG_LEVEL", "INFO").upper()

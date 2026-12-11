@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import secrets
+from contextlib import asynccontextmanager
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -39,10 +41,57 @@ if settings.exposed_without_token:
     )
 
 FRONTEND = ROOT / "frontend"
+
+logger = logging.getLogger(__name__)
+
+
+def run_maintenance() -> None:
+    """清过期缓存、封顶历史表、回收过期任务状态（审计 22/23/24）。
+
+    启动时跑一次，之后每小时跑一次。纯同步，调用方负责丢进线程池。
+    """
+    try:
+        purged = research_cache.purge_expired()
+        trimmed = research_cache.trim_history(settings.history_max_rows)
+        pruned = task_manager.prune_states()
+    except Exception:
+        logger.exception("缓存清理失败，不影响正常查询")
+        return
+    if purged or trimmed or pruned:
+        logger.info(
+            "缓存清理：过期报告 %s 份，超出上限的历史 %s 份，过期任务状态 %s 条",
+            purged,
+            trimmed,
+            pruned,
+        )
+
+
+async def _periodic_maintenance(interval_seconds: int = 3600) -> None:
+    while True:
+        try:
+            await asyncio.sleep(interval_seconds)
+            await asyncio.to_thread(run_maintenance)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("定期清理失败")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    run_maintenance()
+    cleanup = asyncio.create_task(_periodic_maintenance())
+    try:
+        yield
+    finally:
+        cleanup.cancel()
+
+
 app = FastAPI(
     title="链网E判",
     description="基于Tavily聚焦检索、DeepSeek V4 Flash非思考抽取和Python确定性计算的企业尽调系统",
     version=settings.app_version,
+    lifespan=lifespan,
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
 

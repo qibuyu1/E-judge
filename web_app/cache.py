@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -9,6 +10,8 @@ from threading import Lock
 from typing import Any, Dict, Optional
 
 from .config import settings
+
+logger = logging.getLogger(__name__)
 
 
 def _report_is_current(report: Dict[str, Any]) -> bool:
@@ -81,18 +84,50 @@ class ResearchCache:
                 """
             )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_history_created ON report_history(created_at DESC)")
+            self._migrate_history_version(connection)
             row = connection.execute(
                 "SELECT value FROM metadata WHERE key='schema_version'"
             ).fetchone()
             previous = row["value"] if row else None
-            if previous != settings.cache_schema_version:
+            if previous is not None and previous != settings.cache_schema_version:
+                # 改评分标准以后，旧标准的结论既不能继续从缓存给出，也不该在报告库里
+                # 留一堆只能 404 的行（审计 25）。清空是唯一不会让库说谎的选择。
+                purged = connection.execute("DELETE FROM report_history").rowcount or 0
                 connection.execute("DELETE FROM reports")
+                logger.warning(
+                    "评分标准从 %s 升到 %s：已清空缓存与 %s 份旧标准历史报告",
+                    previous,
+                    settings.cache_schema_version,
+                    purged,
+                )
+            if previous != settings.cache_schema_version:
                 connection.execute(
                     "INSERT INTO metadata(key, value) VALUES('schema_version', ?) "
                     "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                     (settings.cache_schema_version,),
                 )
             connection.execute("CREATE INDEX IF NOT EXISTS idx_reports_expires ON reports(expires_at)")
+
+    @staticmethod
+    def _migrate_history_version(connection: sqlite3.Connection) -> None:
+        """把评分标准版本落成实列，让 SQL 能先过滤再 LIMIT（审计 24）。"""
+        columns = {row["name"] for row in connection.execute("PRAGMA table_info(report_history)")}
+        if "scoring_version" in columns:
+            return
+        connection.execute(
+            "ALTER TABLE report_history ADD COLUMN scoring_version TEXT NOT NULL DEFAULT ''"
+        )
+        # 只在新加列时回填一次：否则老行会因为空版本号被永久判成"旧标准"。
+        rows = connection.execute("SELECT report_id, report_json FROM report_history").fetchall()
+        for row in rows:
+            try:
+                summary = json.loads(row["report_json"]).get("summary") or {}
+            except Exception:
+                summary = {}
+            connection.execute(
+                "UPDATE report_history SET scoring_version = ? WHERE report_id = ?",
+                (str(summary.get("scoring_version") or ""), row["report_id"]),
+            )
 
     @staticmethod
     def _key(query: str) -> str:
@@ -149,19 +184,21 @@ class ResearchCache:
         company = report.get("company") or {}
         company_name = str(company.get("name") or company.get("short_name") or query or "未命名企业").strip()
         created_at = str((report.get("summary") or {}).get("analysis_completed_at") or datetime.now(timezone.utc).isoformat())
+        scoring_version = str((report.get("summary") or {}).get("scoring_version") or settings.cache_schema_version)
         payload = json.dumps(report, ensure_ascii=False)
         with self._lock, self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO report_history(report_id, query, company_name, report_json, created_at)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO report_history(report_id, query, company_name, report_json, created_at, scoring_version)
+                VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(report_id) DO UPDATE SET
                     query=excluded.query,
                     company_name=excluded.company_name,
                     report_json=excluded.report_json,
-                    created_at=excluded.created_at
+                    created_at=excluded.created_at,
+                    scoring_version=excluded.scoring_version
                 """,
-                (report_id, query, company_name, payload, created_at),
+                (report_id, query, company_name, payload, created_at, scoring_version),
             )
 
     def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
@@ -176,10 +213,13 @@ class ResearchCache:
 
     def list_history(self, limit: int = 30) -> list[Dict[str, Any]]:
         safe_limit = max(1, min(int(limit), 100))
+        # 先按版本过滤再 LIMIT：否则新旧标准交叠时，被过滤掉的行会白占名额，
+        # 历史列表会少返回甚至返回空（审计 24）。
         with self._lock, self._connect() as connection:
             rows = connection.execute(
-                "SELECT report_id, query, company_name, created_at, report_json FROM report_history ORDER BY created_at DESC LIMIT ?",
-                (safe_limit,),
+                "SELECT report_id, query, company_name, created_at, report_json FROM report_history "
+                "WHERE scoring_version = ? ORDER BY created_at DESC LIMIT ?",
+                (str(settings.cache_schema_version), safe_limit),
             ).fetchall()
         items: list[Dict[str, Any]] = []
         for row in rows:
@@ -215,6 +255,17 @@ class ResearchCache:
         now = datetime.now(timezone.utc).isoformat()
         with self._lock, self._connect() as connection:
             cursor = connection.execute("DELETE FROM reports WHERE expires_at <= ?", (now,))
+            return int(cursor.rowcount or 0)
+
+    def trim_history(self, limit: Optional[int] = None) -> int:
+        """按条数封顶上历史表，只留最新的 N 份（审计 24）。"""
+        cap = max(1, int(settings.history_max_rows if limit is None else limit))
+        with self._lock, self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM report_history WHERE report_id NOT IN "
+                "(SELECT report_id FROM report_history ORDER BY created_at DESC LIMIT ?)",
+                (cap,),
+            )
             return int(cursor.rowcount or 0)
 
     def clear(self) -> int:
