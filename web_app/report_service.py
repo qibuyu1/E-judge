@@ -533,7 +533,10 @@ _PROFILE_NAME_FIELDS = {
 _PROFILE_NAME_LABELS = {
     "legal_person": ("法定代表人", "法人代表"),
     "actual_controller": ("实际控制人", "实控人"),
-    "controlling_shareholder": ("控股股东", "第一大股东"),
+    # 「第1名」是结构化股东档案里的写法（「第1名：深圳市地铁集团有限公司，持股比例27.18%」），
+    # 那种来源从不出现「控股股东」四个字，不认它就等于把最权威的证据判成无据。
+    # 只认第 1 名：第 6 名「刘艳」不在窗口里，不会被误认成控股股东。
+    "controlling_shareholder": ("控股股东", "第一大股东", "第1名"),
 }
 
 _PROFILE_LABEL_WINDOW = 24
@@ -1878,13 +1881,18 @@ async def research_company(
         raise ResearchUnavailableError("无法从公开来源稳定核验该企业主体，请输入更完整的企业名称或代码。", code="IDENTITY_NOT_VERIFIED")
 
     # 缓存会把来源正文剥成 title+url，所以落地校验只能在这个内存态做。
-    if _backfill_controlling_shareholder(extraction, sources):
-        extraction.missing_fields = [item for item in extraction.missing_fields if item.strip() != "控股股东"]
-        trace.append(_trace("档案补全", "用结构化股东档案补全控股股东", "完成"))
+    # 顺序不能反：校验先按来源原文清掉无据的字段，补全再去填剩下的空。反过来的话，
+    # 补全会因为"已有值"按约定不动手，接着校验把那个值删掉，两头退让、字段变空。
     for field in _verify_profile_grounding(extraction, sources):
         label = _PROFILE_FIELD_LABELS[field]
         extraction.missing_fields.append(f"{label}（来源原文未出现，已清空待核验）")
         trace.append(_trace("档案核验", f"{label}未能在本次来源原文中找到，已清空待核验", "降级"))
+    if _backfill_controlling_shareholder(extraction, sources):
+        # 校验刚给这个字段记过一条"已清空待核验"，补全既然填回来了，那条记录就是错的，
+        # 必须一起撤掉——否则报告一边显示有值、一边说它被清空了。
+        stale = {"控股股东", "控股股东（来源原文未出现，已清空待核验）"}
+        extraction.missing_fields = [item for item in extraction.missing_fields if item.strip() not in stale]
+        trace.append(_trace("档案补全", "用结构化股东档案补全控股股东", "完成"))
 
     await _notify(progress_callback, 86, "风险计算", "Python正在确定性计算风险维度、贡献值和多跳图谱")
     risk = calculate_risk(extraction)
