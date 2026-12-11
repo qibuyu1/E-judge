@@ -643,6 +643,17 @@ def _clear_profile_field(extraction: ResearchExtraction, field: str) -> None:
         evidence.source_ids = []
 
 
+def _record_missing_field(missing: List[str], label: str, note: str) -> None:
+    """同一字段只留最后一条。
+
+    模型可能已经记过「实际控制人（无实际控制人）」，落地校验再追加一条
+    「实际控制人（来源原文未出现，已清空待核验）」，报告里就会看起来像两个问题。
+    """
+    head = label.strip()
+    missing[:] = [item for item in missing if item.split("（", 1)[0].strip() != head]
+    missing.append(f"{label}（{note}）")
+
+
 def _verify_profile_grounding(
     extraction: ResearchExtraction,
     sources: Sequence[SearchSource],
@@ -1891,7 +1902,7 @@ async def research_company(
     # 补全会因为"已有值"按约定不动手，接着校验把那个值删掉，两头退让、字段变空。
     for field in _verify_profile_grounding(extraction, sources):
         label = _PROFILE_FIELD_LABELS[field]
-        extraction.missing_fields.append(f"{label}（来源原文未出现，已清空待核验）")
+        _record_missing_field(extraction.missing_fields, label, "来源原文未出现，已清空待核验")
         trace.append(_trace("档案核验", f"{label}未能在本次来源原文中找到，已清空待核验", "降级"))
     if _backfill_controlling_shareholder(extraction, sources):
         # 校验刚给这个字段记过一条"已清空待核验"，补全既然填回来了，那条记录就是错的，
