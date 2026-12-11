@@ -1424,7 +1424,15 @@ def calculate_risk(extraction: ResearchExtraction) -> RiskResult:
         risk_floor = max(risk_floor, min(76.0, 60.5 + (financial_floor - 58.0) * 0.42))
     elif financial_meta["families"] and financial_floor >= 44:
         risk_floor = max(risk_floor, min(56.0, 40.0 + (financial_floor - 44.0) * 0.35))
-    scorable = extraction.identity_verified and (completeness >= 0.30 or risk_floor >= 52.0)
+    # 工商画像填满也能到 0.42 完整度，所以 0.30 的门槛在"司法、财务两个通道全空"时
+    # 照样放行，把"什么都没查到"渲染成"低风险 0 分可授信"。要求至少一条实质风险通道
+    # 有内容，或已有足够高的风险地板。
+    has_risk_fact = bool(
+        extraction.judicial_events or extraction.annual_facts or extraction.risk_signals
+    )
+    scorable = extraction.identity_verified and (
+        risk_floor >= 52.0 or (has_risk_fact and completeness >= 0.30)
+    )
     if scorable:
         if risk_floor > score:
             # Retain the verified red-flag floor, but let the independent dimension

@@ -18,7 +18,6 @@ logger = logging.getLogger(__name__)
 class TaskManager:
     def __init__(self) -> None:
         self._states: Dict[str, TaskState] = {}
-        self._reports: Dict[str, Dict[str, Any]] = {}
         self._lock = Lock()
         self._semaphore = asyncio.Semaphore(settings.task_workers)
 
@@ -48,8 +47,8 @@ class TaskManager:
                     progress_callback=progress,
                 )
                 report_id = report["report_id"]
-                with self._lock:
-                    self._reports[report_id] = report
+                # 报告只落在 SQLite，不复制到内存：DELETE /api/history 必须是真删除，
+                # 否则"已删除"是一句假承诺（审计 9），内存字典本身也是泄漏。
                 # A cache hit returns the report_id of the run that produced it; re-archiving
                 # would rewrite that report's created_at with today's date.
                 if not (report.get("summary") or {}).get("cache_hit"):
@@ -87,10 +86,6 @@ class TaskManager:
             return state.model_copy() if state else None
 
     def get_report(self, report_id: str) -> Optional[Dict[str, Any]]:
-        with self._lock:
-            report = self._reports.get(report_id)
-            if report:
-                return dict(report)
         archived = research_cache.get_report(report_id)
         return dict(archived) if archived else None
 

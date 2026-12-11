@@ -26,6 +26,10 @@ def verified_extraction() -> ResearchExtraction:
         ),
         overall_confidence=0.9,
         identity_verified=True,
+        # 审计 7 之后，只有工商画像不再算"有证据可出分"。这个 fixture 描述的是
+        # "身份已核验、拿到财务数据、未发现问题"的干净主体，所以补一条干净的
+        # 年报事实，让它仍然落在低风险档。
+        annual_facts=[AnnualFact(year=2025, metric="审计意见", value="标准无保留意见", confidence=0.95)],
     )
 
 

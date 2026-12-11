@@ -338,7 +338,30 @@ def _normalize_decision_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
     return data
 
 
+# 归一化对缺失或改名的顶层键一律按空处理，而 Pydantic 模型所有字段都有默认值，
+# 于是模型换个键名（或包一层外层）就能静默交白卷：校验通过、无异常、无 repair、
+# usage 照记。顶层键与期望集合零交集时直接抛错，让已有的 repair/重试逻辑生效。
+EXPECTED_TOP_LEVEL_KEYS: Dict[type, frozenset] = {
+    ResearchExtraction: frozenset({
+        "profile", "relationships", "judicial_events", "annual_facts", "risk_signals",
+        "missing_fields", "conflicts", "overall_confidence", "identity_verified",
+    }),
+    IdentityResolution: frozenset({
+        "company_name", "short_name", "credit_code", "stock_code", "aliases",
+        "source_ids", "confidence", "verified", "reason",
+    }),
+    DecisionAnalysis: frozenset({"cards", "overall_view", "review_notes"}),
+}
+
+
 def _normalize_payload(response_type: Type[T], payload: Dict[str, Any]) -> Dict[str, Any]:
+    expected = EXPECTED_TOP_LEVEL_KEYS.get(response_type)
+    if expected is not None and not set(payload or {}) & expected:
+        given = sorted(payload or {})[:5]
+        raise DeepSeekResponseError(
+            "模型响应的顶层键与约定格式完全不符："
+            f"期望 {sorted(expected)[:5]} 等，实际 {given or '空对象'}"
+        )
     if response_type is ResearchExtraction:
         return _normalize_research_payload(payload)
     if response_type is IdentityResolution:
