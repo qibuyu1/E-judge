@@ -293,9 +293,9 @@ def _fill_profile_from_visible_text(profile: ListedCompanyProfile, page: str) ->
     if not profile.legal_person:
         profile.legal_person = _plain_regex(text, (r"法人代表[:：]\s*([\u4e00-\u9fff·]{2,20})", r"法定代表人[:：]\s*([\u4e00-\u9fff·]{2,20})"), 24)
     if not profile.registered_address:
+        # 注册地址是工商登记项，办公地址不是同一个法律事实，不能顶替。
         profile.registered_address = _plain_regex(text, (
             r"(?:注册地址|注册地和总部地址(?:均)?为|注册地及总部地址)[:：]?\s*([^；。|]{5,160})",
-            r"办公地址[:：]\s*([^；。|]{5,160})",
         ), 180)
     if not profile.registered_capital:
         profile.registered_capital = _plain_regex(text, (
