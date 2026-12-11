@@ -411,6 +411,52 @@ ADVERSE_SIGNAL_PATTERNS: tuple[tuple[str, str, int, re.Pattern[str]], ...] = (
 )
 
 
+# 这四个词同时是天眼查/企查查详情页的**栏目名**：一家零记录的公司，页面照样渲染
+# 「失信被执行人」「被执行人」「限制高消费」「股权冻结」四个标签页。只要看到词就出信号，
+# 空栏目就会变成四张中风险决策卡（中石油的真实报告就是这样）。
+# 认「断言」而不是认「名词」，是区分真实记录和空栏目唯一可靠的办法。
+_LABEL_ONLY_TITLES = frozenset({"被列为失信被执行人", "被执行风险", "限制高消费", "股权冻结"})
+
+_ASSERTION_VERBS = r"(?:列入|纳入|被列为|成为|存在|涉及|构成|下达|作出|收到|系|属)"
+
+_ASSERTED_BEFORE_PATTERN = re.compile(_ASSERTION_VERBS + r"了?[^。；，]{0,8}$")
+
+_ASSERTED_IN_MATCH_PATTERN = re.compile("^" + _ASSERTION_VERBS)
+
+_CASE_ELEMENT_PATTERN = re.compile(
+    r"(?:[（(]\s*\d{4}\s*[）)]\s*[\u4e00-\u9fff]{0,8}\d+号"
+    r"|执行标的|执行法院|立案|裁定|判决|限制消费令"
+    r"|冻结(?:金额|股权|期限|数额))"
+)
+
+
+def _risk_match_is_asserted(text: str, match: re.Match[str], title: str) -> bool:
+    """栏目名不算事实，必须有关联动词或具体案件要素才算。
+
+    有些页面在栏目名后面直接给出案件要素（执行法院、案号、冻结数额），那种情况
+    栏目本身已经足够；只有当通篇找不到任何案件要素、前后也没有断言动词时，
+    才判定这是空栏目。
+    """
+    if title not in _LABEL_ONLY_TITLES:
+        return True
+    if _CASE_ELEMENT_PATTERN.search(text):
+        return True
+    before = text[max(0, match.start() - 16) : match.start()]
+    if _ASSERTED_BEFORE_PATTERN.search(before):
+        return True
+    return bool(_ASSERTED_IN_MATCH_PATTERN.match(match.group(0)))
+
+
+def _first_adverse_match(text: str, title: str, pattern: re.Pattern[str]) -> re.Match[str] | None:
+    """同一段正文里可能先出现栏目名、后出现真实记录，要连着往后找。"""
+    for match in pattern.finditer(text):
+        if _risk_match_is_negated(text, match):
+            continue
+        if _risk_match_is_asserted(text, match, title):
+            return match
+    return None
+
+
 def _identity_aliases(entity: EntityQuery, identity: IdentityResolution) -> list[str]:
     values = [identity.company_name, identity.short_name, identity.credit_code, identity.stock_code]
     if entity.query_type == "company_name":
@@ -520,8 +566,8 @@ def explicit_risk_signals(
         structured = source.source_type.startswith("structured")
         raw = _text(source)
         for category, title, severity, pattern in ADVERSE_SIGNAL_PATTERNS:
-            match = pattern.search(raw)
-            if not match or _risk_match_is_negated(raw, match):
+            match = _first_adverse_match(raw, title, pattern)
+            if match is None:
                 continue
             if not structured and not _match_is_about_target(source, raw, match, aliases):
                 continue
