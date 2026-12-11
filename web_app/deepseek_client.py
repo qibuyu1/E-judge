@@ -683,11 +683,12 @@ source_ids只能引用证据中的编号。仅输出JSON，结构如下：
         for model_index, selected_model in enumerate(model_candidates):
             attempts = max(2, settings.deepseek_max_retries + 1) if model_index == 0 else 1
             repair_note = ""
+            token_limit = max_tokens
             for attempt in range(attempts):
                 client = self._client()
+                truncated = False
                 try:
                     current_prompt = prompt + repair_note
-                    token_limit = min(8000, int(max_tokens * (1.2 if attempt else 1)))
                     async with self._request_semaphore:
                         async with asyncio.timeout(settings.deepseek_timeout_seconds + 3):
                             kwargs: Dict[str, Any] = {
@@ -707,6 +708,11 @@ source_ids只能引用证据中的编号。仅输出JSON，结构如下：
                     self._record_usage(response)
                     choice = response.choices[0]
                     content = choice.message.content or ""
+                    if getattr(choice, "finish_reason", None) == "length":
+                        # 输出是被 max_tokens 硬切掉的，跟"模型没按格式输出"是两回事：
+                        # 教它"输出完整 JSON"没有用，只有加额度或让它把答案写短。
+                        truncated = True
+                        raise DeepSeekResponseError(f"输出达到 max_tokens={token_limit} 被截断")
                     payload = _extract_json_object(content)
                     normalized = _normalize_payload(response_type, payload)
                     try:
@@ -722,11 +728,22 @@ source_ids只能引用证据中的编号。仅输出JSON，结构如下：
                         selected_model, attempt + 1, exc,
                     )
                     compact_error = re.sub(r"\s+", " ", str(exc))[:500]
-                    repair_note = (
-                        "\n\n上一响应未通过JSON校验。请重新输出一个完整、可解析的JSON对象，"
-                        "不要使用Markdown代码块，不要解释，不要省略顶层键。"
-                        f"校验问题：{compact_error}"
-                    )
+                    if truncated:
+                        # 截断就加额度，一次翻倍；同时要求它把答案写短，
+                        # 因为光加额度可能还是追不上模型的产出量。
+                        token_limit = min(8000, token_limit * 2)
+                        repair_note = (
+                            "\n\n上一次输出因长度上限被截断。这次请精简：每个列表最多 5 条，"
+                            "每条不超过 2 句话，只保留必填字段，必须输出完整闭合的JSON对象。"
+                            f"问题：{compact_error}"
+                        )
+                    else:
+                        token_limit = min(8000, max(token_limit, int(max_tokens * 1.2)))
+                        repair_note = (
+                            "\n\n上一响应未通过JSON校验。请重新输出一个完整、可解析的JSON对象，"
+                            "不要使用Markdown代码块，不要解释，不要省略顶层键。"
+                            f"校验问题：{compact_error}"
+                        )
                 finally:
                     try:
                         await client.close()
