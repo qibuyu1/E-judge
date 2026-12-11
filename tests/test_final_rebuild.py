@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from web_app.evidence_parser import deterministic_identity
@@ -88,7 +89,8 @@ def test_frontend_uses_custom_dialog_and_new_graph_labels():
     app = (root / "frontend/report.js").read_text("utf-8")
     html = (root / "frontend/report.html").read_text("utf-8")
     assert "alert(" not in app
-    assert "20260729.3" in app and "20260729.3" in html
+    build_id = re.search(r'const CHAIN_BUILD_ID = "([\d.]+)"', app).group(1)
+    assert build_id in html
     assert "edge-label-wrap" in app
     assert 'id="decisionCards"' in html
     assert 'id="riskPyramid"' in html

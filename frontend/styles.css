@@ -1831,3 +1831,35 @@ body[data-page="report"] .graph-stage{
   body[data-page="report"] .graph-tools{padding-left:2px!important;padding-right:2px!important}
   body[data-page="report"] .graph-stage{margin:14px 2px 0!important}
 }
+/* ===== v9.6 输入页轨道层 =====
+   参考图的天体轨道语义：同心椭圆环 + 沿环缓慢公转的玻璃珠 + 珠周稀疏点阵。
+   纯 CSS，无 JS、无第三方素材、无商标。
+
+   三条从实测截图里换来的硬约束：
+   1. 环必须是椭圆。正圆在 780px 高的 hero 里上下溢出，被 overflow:hidden 裁成断弧。
+   2. 环的描边不能淡于 .22。再淡就只剩点阵可见，整体变成一片噪点。
+   3. 珠子只放左右两端、且不加文字。文字标签会散落在卡片缝隙里变成碎字；
+      珠子转到上下两端又会被裁掉。左右两端是唯一安全的位置。
+   4. 轨道中心必须上移。居中时环心正好落在步骤卡片那一行，
+      珠子贴着卡片边缘，读起来像卡片上的污点而不是卫星。 */
+.search-hero>:not(.orbit-field){position:relative;z-index:2}
+.orbit-field{position:absolute;inset:-6% 0 26%;display:grid;place-items:center;overflow:hidden;pointer-events:none;z-index:1}
+.orbit-ring{position:absolute;border:1px solid rgba(123,21,31,.22);border-radius:50%}
+.ring-a{width:min(46vw,520px);height:min(32vw,360px);border-color:rgba(123,21,31,.26)}
+.ring-b{width:min(68vw,780px);height:min(47vw,540px);border-color:rgba(123,21,31,.15);border-style:dashed}
+.ring-c{width:min(92vw,1050px);height:min(63vw,720px);border-color:rgba(123,21,31,.09)}
+.orbit-track{position:absolute;border-radius:50%;animation:heroOrbit 54s linear infinite}
+.track-b{width:min(68vw,780px);height:min(47vw,540px);animation-duration:78s;animation-direction:reverse}
+.track-c{width:min(92vw,1050px);height:min(63vw,720px);animation-duration:104s}
+.orbit-node{position:absolute;top:50%;left:100%;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:radial-gradient(circle at 32% 26%,#fff 0 34%,#fdf4f2 58%,#f2d9d5 100%);border:1px solid rgba(123,21,31,.20);box-shadow:0 6px 16px rgba(60,10,14,.18),inset 0 -2px 5px rgba(123,21,31,.07)}
+.node-end{left:0}
+.orbit-node::before{content:"";position:absolute;inset:5px;border-radius:50%;border:1.5px solid rgba(123,21,31,.28)}
+.orbit-node::after{content:"";position:absolute;left:50%;top:50%;width:112px;height:112px;margin:-56px 0 0 -56px;background-image:radial-gradient(circle,rgba(123,21,31,.26) 0 1px,transparent 1.5px);background-size:11px 11px;-webkit-mask-image:radial-gradient(circle,#000 0 20%,transparent 58%);mask-image:radial-gradient(circle,#000 0 20%,transparent 58%);animation:heroOrbitCounter 54s linear infinite}
+.track-b .orbit-node::after{animation-duration:78s;animation-direction:reverse}
+.track-c .orbit-node::after{animation-duration:104s}
+@keyframes heroOrbit{from{transform:rotate(0)}to{transform:rotate(360deg)}}
+/* 点阵不跟着轨道自转：灰尘该待在自己的位置上，只随珠子平移 */
+@keyframes heroOrbitCounter{from{transform:rotate(0)}to{transform:rotate(-360deg)}}
+@media (prefers-reduced-motion:reduce){.orbit-track,.orbit-node::after{animation:none!important}}
+/* 窄屏放不下三个环：只留内外两圈，并压暗，避免珠子钻进卡片缝隙 */
+@media (max-width:780px){.ring-b,.track-b{display:none}.ring-c,.track-c{width:min(86vw,420px);height:min(60vw,290px)}.orbit-field{opacity:.5}}
