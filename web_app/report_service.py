@@ -520,6 +520,50 @@ def _name_matches_subject(name: str, subject_keys: Sequence[str]) -> bool:
     return any(key == compact or key in compact for key in subject_keys)
 
 
+_HONORIFIC_RE = re.compile(r"(先生|女士|同志|博士|教授)$")
+
+# 姓名类字段一旦无据，就会被 evidence_parser 变成图谱里的一条关系，所以单独校验落地。
+_PROFILE_NAME_FIELDS = {
+    "legal_person": "法定代表人",
+    "actual_controller": "实际控制人",
+    "controlling_shareholder": "控股股东",
+}
+
+
+def _verify_profile_grounding(
+    extraction: ResearchExtraction,
+    sources: Sequence[SearchSource],
+) -> List[str]:
+    """姓名类档案字段必须能在这批来源原文里找到，否则视为无据填列。
+
+    模型会凭训练记忆补出"业内知名人物"：实测查询 000002（万科）时，报告把实际
+    控制人写成「姚振华先生」，而把 40 个来源的标题和正文全搜一遍零命中。这类值
+    随后会被画成一条「实际控制」关系进图谱，比直接缺字段危险得多。
+    """
+    haystack = " ".join(
+        re.sub(
+            r"\s+",
+            "",
+            f"{getattr(source, 'title', '') or ''}{getattr(source, 'text', '') or ''}",
+        )
+        for source in sources
+    )
+    if not haystack:
+        return []
+    dropped: List[str] = []
+    for field in _PROFILE_NAME_FIELDS:
+        value = getattr(extraction.profile, field, "") or ""
+        core = _HONORIFIC_RE.sub("", re.sub(r"\s+", "", value))
+        if len(core) < 2 or core in haystack:
+            continue
+        setattr(extraction.profile, field, "")
+        evidence = extraction.profile.field_evidence.get(field)
+        if evidence is not None:
+            evidence.source_ids = []
+        dropped.append(field)
+    return dropped
+
+
 def _sanitize_extraction(
     entity: EntityQuery,
     extraction: ResearchExtraction,
@@ -1646,6 +1690,12 @@ async def research_company(
         extraction.missing_fields = [item for item in extraction.missing_fields if item != "企业身份核验"]
     if not extraction.identity_verified:
         raise ResearchUnavailableError("无法从公开来源稳定核验该企业主体，请输入更完整的企业名称或代码。", code="IDENTITY_NOT_VERIFIED")
+
+    # 缓存会把来源正文剥成 title+url，所以落地校验只能在这个内存态做。
+    for field in _verify_profile_grounding(extraction, sources):
+        label = _PROFILE_NAME_FIELDS[field]
+        extraction.missing_fields.append(f"{label}（来源原文未出现，已清空待核验）")
+        trace.append(_trace("档案核验", f"{label}未能在本次来源原文中找到，已清空待核验", "降级"))
 
     await _notify(progress_callback, 86, "风险计算", "Python正在确定性计算风险维度、贡献值和多跳图谱")
     risk = calculate_risk(extraction)
