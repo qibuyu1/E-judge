@@ -118,8 +118,31 @@ def _candidate_context_has_relation(text: str, candidate: str) -> bool:
     return any(prefix in before for prefix in RELATION_PREFIXES)
 
 
+_NEAR_MISS = 10 ** 6
+
+
+def _nearest_gap(text: str, code: str, name: str) -> int:
+    """code 与 name 在正文中最近一次共现的字符间距，0 表示重叠，找不到给 _NEAR_MISS。"""
+    if not code or not name:
+        return _NEAR_MISS
+    spans = [(hit.start(), hit.end()) for hit in re.finditer(re.escape(code), text)]
+    if not spans:
+        return _NEAR_MISS
+    best = _NEAR_MISS
+    for hit in re.finditer(re.escape(name), text):
+        for code_start, code_end in spans:
+            if code_start >= hit.end():
+                best = min(best, code_start - hit.end())
+            elif hit.start() >= code_end:
+                best = min(best, hit.start() - code_end)
+            else:
+                best = 0
+    return best
+
+
 def _issuer_legal_name(code: str, short_name: str, sources: Sequence[SearchSource]) -> tuple[str, list[str], float]:
     candidates: dict[str, tuple[float, list[str]]] = {}
+    gaps: dict[str, int] = {}
     for source in sources:
         text = _text(source)
         compact = _compact(text)
@@ -147,9 +170,11 @@ def _issuer_legal_name(code: str, short_name: str, sources: Sequence[SearchSourc
             previous = candidates.get(name)
             ids = list(dict.fromkeys([*(previous[1] if previous else []), source.id]))
             candidates[name] = (max(score, previous[0] if previous else 0), ids)
+            gaps[name] = min(gaps.get(name, _NEAR_MISS), _nearest_gap(text, code, name))
     if not candidates:
         return "", [], 0.0
-    name, (score, ids) = max(candidates.items(), key=lambda item: (item[1][0], -len(item[0])))
+    # 平局时按"谁紧贴代码"决胜：同页提及的所有公司名得分一样，只有贴代码的才是发行人。
+    name, (score, ids) = max(candidates.items(), key=lambda item: (item[1][0], -gaps[item[0]]))
     return name, ids[:5], min(0.99, max(0.82, score / 1.75))
 
 
@@ -218,6 +243,7 @@ def deterministic_identity(entity: EntityQuery, sources: Sequence[SearchSource],
         )
 
     candidates: dict[str, tuple[float, list[str]]] = {}
+    gaps: dict[str, int] = {}
     matched_ids: list[str] = []
     ident = _compact(normalized)
     query_core = _compact(entity.company_core)
@@ -263,9 +289,14 @@ def deterministic_identity(entity: EntityQuery, sources: Sequence[SearchSource],
             previous = candidates.get(name)
             ids = list(dict.fromkeys([*(previous[1] if previous else []), source.id]))
             candidates[name] = (max(score, previous[0] if previous else 0), ids)
+            gaps[name] = min(gaps.get(name, _NEAR_MISS), _nearest_gap(text, normalized, name))
 
     if candidates:
-        name, (score, ids) = max(candidates.items(), key=lambda item: (item[1][0], len(item[1][1]), -len(item[0])))
+        # 同分同来源数时按"谁紧贴代码"决胜，避免短名（担保人/子公司）靠名字短抢走主体。
+        name, (score, ids) = max(
+            candidates.items(),
+            key=lambda item: (item[1][0], len(item[1][1]), -gaps[item[0]]),
+        )
         credit = entity.normalized if entity.query_type == "credit_code" else None
         stock = entity.normalized if entity.query_type == "stock_code" else None
         return IdentityResolution(
