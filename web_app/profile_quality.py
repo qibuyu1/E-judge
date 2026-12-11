@@ -39,6 +39,14 @@ def _strip_following_labels(value: str) -> str:
     return re.split(rf"\s*(?=(?:{labels})\s*[:：]?)", value, maxsplit=1)[0].strip(" ：:，,；;。|")
 
 
+_LEGAL_PERSON_REJECT = (
+    "营业执照", "注册号", "公司", "集团", "未发生", "变更",
+    # 企业类型词：「法人独资」「自然人独资」「国有独资」里的「法人」紧挨着它们。
+    "独资", "合资", "国有", "私营", "民营", "外资", "自然人", "法人",
+    "企业", "机构", "有限责任", "股份", "经营", "登记", "无",
+)
+
+
 def clean_profile_value(field: str, value: Any) -> str:
     text = " ".join(str(value or "").replace("\xa0", " ").split()).strip(" ：:，,；;。|")
     if not text:
@@ -61,12 +69,16 @@ def clean_profile_value(field: str, value: Any) -> str:
         return text if 2 <= len(text) <= 30 and not any(label in text for label in _LABELS) else ""
     if field == "legal_person":
         candidate = re.split(r"[；。，,|\s]", text, maxsplit=1)[0]
-        if any(token in candidate for token in ("营业执照", "注册号", "公司", "集团", "未发生", "变更")):
+        # 「企业类型：有限责任公司（法人独资）」里「法人」后面跟的是企业类型而不是姓名，
+        # 光靠长度和字符集挡不住——「独资」是两字纯汉字，能过原来的正则。
+        if any(token in candidate for token in _LEGAL_PERSON_REJECT):
             return ""
         return candidate if re.fullmatch(r"[\u4e00-\u9fffA-Za-z·]{2,20}", candidate) else ""
     if field == "registered_address":
         candidate = re.split(r"(?:法定代表人|法人代表|经营范围|注册资本|营业执照注册号|统一社会信用代码|成立日期)\s*[:：]?", text, maxsplit=1)[0]
-        candidate = candidate.strip(" ：:，,；;。|")
+        # 表格页会把整行（含相邻列）一起塞进来，导航区会在地址后面追加「附近公司」。
+        candidate = re.split(r"[|｜]", candidate, maxsplit=1)[0].strip(" ：:，,；;。|")
+        candidate = re.split(r"\s+(?=附近|周边|更多|查看|地图|相关|进入)", candidate, maxsplit=1)[0].strip()
         address_markers = ("省", "市", "区", "县", "镇", "乡", "街道", "路", "大道", "号", "工业园", "开发区", "自治州")
         if not (5 <= len(candidate) <= 100) or not any(marker in candidate for marker in address_markers):
             return ""
@@ -80,7 +92,12 @@ def clean_profile_value(field: str, value: Any) -> str:
                 return state
         return ""
     if field == "established_date":
-        match = re.search(r"(?:19|20)\d{2}[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:0?[1-9]|[12]\d|3[01])日?", text)
+        # 两位数优先：写成 (?:0?[1-9]|1[0-2]) 时「1987-09-15」会先被「09-1」吃掉，
+        # 得到「1987-09-1」。末尾 (?!\d) 防止后面还有数字时留下残值。
+        match = re.search(
+            r"(?:19|20)\d{2}[-/.年](?:1[0-2]|0?[1-9])[-/.月](?:3[01]|[12]\d|0?[1-9])日?(?!\d)",
+            text,
+        )
         return match.group(0) if match else ""
     if field == "industry":
         candidate = re.split(r"[；。，|]", text, maxsplit=1)[0].strip()

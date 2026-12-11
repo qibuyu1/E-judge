@@ -857,6 +857,38 @@ def _backfill_profile_from_sources(extraction: ResearchExtraction, sources: Sequ
                 )
                 break
 
+    _complete_truncated_established_date(profile, ranked)
+
+
+_ESTABLISHED_DATE_COMPLETE = re.compile(
+    r"(?:成立日期|成立时间|注册日期)\s*[:：]\s*((?:19|20)\d{2}[-/.年](?:0?[1-9]|1[0-2])[-/.月](?:[12]\d|3[01])日?)"
+)
+
+
+def _complete_truncated_established_date(profile: CompanyProfile, sources: Sequence[SearchSource]) -> None:
+    """模型偶尔把「1987-09-15」抄成「1987-09-1」。
+
+    只在「年-月」完全相同、且来源给出两位数日的时候补齐，避免把来源里另一个日期
+    覆盖到目标企业身上。
+    """
+    current = (profile.established_date or "").strip()
+    match = re.fullmatch(r"((?:19|20)\d{2}[-/.年](?:0?[1-9]|1[0-2])[-/.月])\d", current)
+    if not match:
+        return
+    prefix = match.group(1)
+    for source in sources:
+        source_text = f"{source.title}；{source.snippet or ''}；{source.text or ''}"
+        found = _ESTABLISHED_DATE_COMPLETE.search(source_text)
+        if not found:
+            continue
+        value = clean_profile_value("established_date", found.group(1))
+        if value.startswith(prefix) and len(value) > len(current):
+            profile.established_date = value
+            profile.field_evidence["established_date"] = FieldEvidence(
+                source_ids=[source.id], confidence=source.reliability
+            )
+            return
+
 
 def _reconcile_missing_fields(extraction: ResearchExtraction) -> None:
     label_to_attr = {
