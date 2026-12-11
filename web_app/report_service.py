@@ -293,6 +293,12 @@ _DIRECT_CREDIT_TERMS = (
     "非经营性资金占用", "无法表示意见", "否定意见",
 )
 
+# A bare "公司" refers to the issuer only when no qualifier in front of it points
+# somewhere else (该公司 / 子公司 / 控股公司 / 客户公司 ...).
+_SELF_REFERENCE_BLOCKERS = (
+    "该", "子", "母", "参股", "控股", "关联", "下属", "分", "兄弟", "客户", "供应", "上述", "标的",
+)
+
 
 def _risk_evidence_support(
     item_text: str,
@@ -357,6 +363,43 @@ def _risk_evidence_support(
         )
         return source.reliability >= 0.88 and ("公告" in source.title or any(token in value for token in official_tokens))
 
+    def issuer_self_reference(source: SearchSource) -> bool:
+        """True only when this official filing speaks about the issuer alone.
+
+        Announcement bodies always call their own issuer "公司"/"本公司". Reading that
+        strictly as "no alias, no evidence" silently dropped the issuer's own credit
+        events on every 巨潮-style filing. The exemption stays narrow: official source,
+        announcement title naming the issuer, and no second company in the title.
+        """
+        if not official_source(source):
+            return False
+        title = source.title or ""
+        compact_title = re.sub(r"\s+", "", title).lower()
+        if not any(alias in compact_title for alias in aliases):
+            return False
+        if "公告" not in title and "关于" not in title:
+            return False
+        named = [re.sub(r"\s+", "", name).lower() for name in company_re.findall(title)]
+        return not [name for name in named if not any(alias in name or name in alias for alias in aliases)]
+
+    def self_reference_positions(compact_text: str) -> list[int]:
+        """Positions of "公司"-style self references that no qualifier points elsewhere."""
+        positions: list[int] = []
+        for token in ("本公司", "本上市公司", "公司", "上市公司"):
+            start = 0
+            while True:
+                index = compact_text.find(token, start)
+                if index < 0:
+                    break
+                start = index + 1
+                if token.startswith("本"):
+                    positions.append(index)
+                    continue
+                if any(word in compact_text[max(0, index - 2):index] for word in _SELF_REFERENCE_BLOCKERS):
+                    continue
+                positions.append(index)
+        return positions
+
     local_hits: list[tuple[SearchSource, bool, bool]] = []
     groups: set[str] = set()
     for source_id in ids:
@@ -376,10 +419,11 @@ def _risk_evidence_support(
                     continue
 
                 target_aliases = [alias for alias in aliases if alias in compact_passage]
+                self_reference = self_reference_positions(compact_passage) if issuer_self_reference(source) else []
                 # A risk sentence naming a different company does not belong to the
                 # issuer merely because the issuer appeared in the page title or the
                 # preceding sentence.
-                if not target_aliases:
+                if not target_aliases and not self_reference:
                     continue
                 mentioned = [re.sub(r"\s+", "", name).lower() for name in company_re.findall(passage)]
                 other_entities = [
@@ -387,7 +431,8 @@ def _risk_evidence_support(
                     if not any(alias in name or name in alias for alias in aliases)
                 ]
                 target_distance = min(
-                    (abs(compact_passage.find(alias) - term_pos) for alias in target_aliases),
+                    [abs(compact_passage.find(alias) - term_pos) for alias in target_aliases]
+                    + [abs(position - term_pos) for position in self_reference],
                     default=9999,
                 )
                 if other_entities and target_distance > 90 and not any(
@@ -436,7 +481,11 @@ def _risk_evidence_support(
 
 def _cap_decision_cards_to_overall(cards: List[Dict[str, Any]], risk_level: str) -> List[Dict[str, Any]]:
     """Keep detail-card severity consistent with the final three-tier conclusion."""
-    maximum = "high" if "高" in risk_level else "medium" if "中" in risk_level else "low"
+    maximum = "high" if "高" in risk_level else "medium" if "中" in risk_level else "low" if "低" in risk_level else None
+    if maximum is None:
+        # "证据不足" is not a severity tier. Capping to low would show an 85-point
+        # evidence item under the "低风险" tab while the header says "暂缓结论".
+        return [dict(card) for card in cards]
     order = {"low": 1, "medium": 2, "high": 3}
     cap = order[maximum]
     result: List[Dict[str, Any]] = []
@@ -1025,8 +1074,12 @@ def _sanitize_decision_cards(
     for card in analysis.cards:
         if not card.title.strip() or not card.action.strip():
             continue
-        source_ids = [sid for sid in card.source_ids if sid in allowed_source_ids]
+        source_ids = list(dict.fromkeys(sid for sid in card.source_ids if sid in allowed_source_ids))
         normalized_severity = "high" if card.severity in {"critical", "high"} else "medium" if card.severity in {"medium", "info"} else "low"
+        if normalized_severity in {"high", "medium"} and not source_ids:
+            # The frontend hides "查看证据" when source_ids is empty, so keeping the
+            # card produces a high-risk claim nobody can trace back.
+            continue
         cards.append({
             "severity": normalized_severity,
             "label": card.label.strip() or "审查重点",
@@ -1038,6 +1091,20 @@ def _sanitize_decision_cards(
         })
     cards.sort(key=lambda item: severity_order.get(item["severity"], 0), reverse=True)
     return cards[:8]
+
+
+def _cached_report_payload(cached: Dict[str, Any]) -> Dict[str, Any]:
+    """Mark a cached report as a hit without touching its provenance.
+
+    The stored copy already carries the report_id and analysis_completed_at of the
+    run that really produced it. Rewriting the completion time made an 8/1 report
+    look like today's, which destroys the "which standard, which day" audit trail.
+    """
+    hit = dict(cached)
+    hit["summary"] = {**(cached.get("summary") or {})}
+    hit["summary"]["cache_hit"] = True
+    hit["summary"]["cache_hit_at"] = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+    return hit
 
 
 async def research_company(
@@ -1059,10 +1126,8 @@ async def research_company(
     if not force_refresh:
         cached = research_cache.get(query)
         if cached:
-            cached["summary"]["cache_hit"] = True
-            cached["summary"]["analysis_completed_at"] = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
             await _notify(progress_callback, 100, "完成", "已从可信缓存返回完整结果")
-            return cached
+            return _cached_report_payload(cached)
 
     trace: List[Dict[str, str]] = []
     search_run = SearchRunResult()

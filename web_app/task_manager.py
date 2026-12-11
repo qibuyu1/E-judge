@@ -50,7 +50,10 @@ class TaskManager:
                 report_id = report["report_id"]
                 with self._lock:
                     self._reports[report_id] = report
-                research_cache.archive(report)
+                # A cache hit returns the report_id of the run that produced it; re-archiving
+                # would rewrite that report's created_at with today's date.
+                if not (report.get("summary") or {}).get("cache_hit"):
+                    research_cache.archive(report)
                 self._update(
                     task_id,
                     status="completed",
