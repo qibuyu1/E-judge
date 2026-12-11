@@ -568,6 +568,78 @@ def _name_sits_next_to_label(blob: str, name: str, labels: Sequence[str], target
     return False
 
 
+# 枚举类字段：既要清掉抄进来的页面噪声，也要能贴上标签在来源里找到。
+# industry 只留「所属行业」不带「行业」——后者是前者的子串，会绕过主体归属判定。
+_PROFILE_ENUM_LABELS = {
+    "industry": ("所属行业",),
+    "main_products": ("主营业务", "主要产品", "经营范围", "产品名称"),
+}
+
+_PROFILE_ENUM_WINDOW = 60
+
+# 落地校验清空字段后要给用户一个中文名，姓名类和枚举类共用一张表。
+_PROFILE_FIELD_LABELS = {
+    **_PROFILE_NAME_FIELDS,
+    "industry": "所属行业",
+    "main_products": "主要产品",
+}
+
+_ENUM_NOISE = ("收起", "展开", "查看更多", "查看全部", "更多", "详情")
+
+_ENUM_LIST_SPLIT_RE = re.compile(r"[、,，;；/|]")
+
+
+def _clean_enum_value(value: str) -> str:
+    """行业去掉重复段。
+
+    实测「房地产-房地产开发-房地产开发」——三级分类只填了两级还重复了一遍。
+    """
+    parts = [part.strip() for part in value.replace(" ", "").split("-")]
+    return "-".join([part for part in dict.fromkeys(parts) if part])
+
+
+def _clean_product_list(items: Sequence[str]) -> List[str]:
+    """产品列表拆掉导航词和重复项。
+
+    实测「商品住宅 商品住宅 收起」——页面折叠按钮被一起抄进来。
+    """
+    cleaned: List[str] = []
+    for item in items:
+        text = item or ""
+        for noise in _ENUM_NOISE:
+            text = text.replace(noise, " ")
+        for part in _ENUM_LIST_SPLIT_RE.split(text):
+            for piece in part.split():
+                if piece and piece not in cleaned:
+                    cleaned.append(piece)
+    return cleaned
+
+
+def _enum_sits_next_to_label(
+    blob: str,
+    segments: Sequence[str],
+    labels: Sequence[str],
+    target: str,
+) -> bool:
+    for label in labels:
+        start = blob.find(label)
+        while start != -1:
+            tail = blob[start + len(label): start + len(label) + _PROFILE_ENUM_WINDOW]
+            if not _label_predicated_of_another_subject(blob, start, target):
+                if any(segment and segment in tail for segment in segments):
+                    return True
+            start = blob.find(label, start + 1)
+    return False
+
+
+def _clear_profile_field(extraction: ResearchExtraction, field: str) -> None:
+    """清空字段顺带断掉它的来源引用，否则报告里还会指着某条证据"证明"这个空值。"""
+    setattr(extraction.profile, field, [] if field == "main_products" else "")
+    evidence = extraction.profile.field_evidence.get(field)
+    if evidence is not None:
+        evidence.source_ids = []
+
+
 def _verify_profile_grounding(
     extraction: ResearchExtraction,
     sources: Sequence[SearchSource],
@@ -579,12 +651,11 @@ def _verify_profile_grounding(
     的年报 PDF——那是宝能系举牌年代的股东方人物，不是当前实际控制人。所以判据改成
     "名字必须出现在「实际控制人」这类标签后面 24 字之内"。
     """
+    # 只用正文做落地判定：标题里通常就写着目标企业全称，混进来会让"主体归属"那一步
+    # 永远判定成"这是在讲目标企业"。
     blobs = [
-        re.sub(
-            r"\s+",
-            "",
-            f"{getattr(source, 'title', '') or ''}{getattr(source, 'text', '') or ''}",
-        )
+        re.sub(r"\s+", "", getattr(source, "text", "") or "")
+        or re.sub(r"\s+", "", getattr(source, "title", "") or "")
         for source in sources
     ]
     blobs = [blob for blob in blobs if blob]
@@ -599,11 +670,44 @@ def _verify_profile_grounding(
             continue
         if any(_name_sits_next_to_label(blob, core, labels, target) for blob in blobs):
             continue
-        setattr(extraction.profile, field, "")
-        evidence = extraction.profile.field_evidence.get(field)
-        if evidence is not None:
-            evidence.source_ids = []
+        _clear_profile_field(extraction, field)
         dropped.append(field)
+
+    industry = (extraction.profile.industry or "").strip()
+    if industry:
+        cleaned_industry = _clean_enum_value(industry)
+        if cleaned_industry != industry:
+            extraction.profile.industry = cleaned_industry
+        industry_segments = [segment for segment in cleaned_industry.split("-") if segment]
+        if not (
+            industry_segments
+            and any(
+                _enum_sits_next_to_label(
+                    blob, industry_segments, _PROFILE_ENUM_LABELS["industry"], target
+                )
+                for blob in blobs
+            )
+        ):
+            _clear_profile_field(extraction, "industry")
+            dropped.append("industry")
+
+    products = list(extraction.profile.main_products or [])
+    if products:
+        cleaned_products = _clean_product_list(products)
+        if cleaned_products != products:
+            extraction.profile.main_products = cleaned_products
+        if not (
+            cleaned_products
+            and any(
+                _enum_sits_next_to_label(
+                    blob, cleaned_products, _PROFILE_ENUM_LABELS["main_products"], target
+                )
+                for blob in blobs
+            )
+        ):
+            _clear_profile_field(extraction, "main_products")
+            dropped.append("main_products")
+
     return dropped
 
 
@@ -1736,7 +1840,7 @@ async def research_company(
 
     # 缓存会把来源正文剥成 title+url，所以落地校验只能在这个内存态做。
     for field in _verify_profile_grounding(extraction, sources):
-        label = _PROFILE_NAME_FIELDS[field]
+        label = _PROFILE_FIELD_LABELS[field]
         extraction.missing_fields.append(f"{label}（来源原文未出现，已清空待核验）")
         trace.append(_trace("档案核验", f"{label}未能在本次来源原文中找到，已清空待核验", "降级"))
 
