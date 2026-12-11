@@ -538,13 +538,31 @@ _PROFILE_NAME_LABELS = {
 
 _PROFILE_LABEL_WINDOW = 24
 
+# "本公司的实际控制人"里的「的」指向的是文档主体，可以信；"前海人寿的实际控制人"不行。
+_SUBJECT_SELF_REFS = ("公司", "本公司", "发行人", "该企业", "标的公司", "上市公司", "企业")
 
-def _name_sits_next_to_label(blob: str, name: str, labels: Sequence[str]) -> bool:
+
+def _label_predicated_of_another_subject(blob: str, index: int, target: str) -> bool:
+    """标签前面的「的」是否把它挂到了别的企业身上。
+
+    实测：一篇 2016 年的报告书写「**前海人寿**的实际控制人为姚振华先生」，标签贴得
+    很近、名字也在窗口内，但说的是前海人寿，不是万科。
+    """
+    context = blob[max(0, index - 24): index]
+    if target and target in context:
+        return False
+    if not context.endswith("的"):
+        return False
+    head = context[:-1]
+    return not any(head.endswith(reference) for reference in _SUBJECT_SELF_REFS)
+
+
+def _name_sits_next_to_label(blob: str, name: str, labels: Sequence[str], target: str) -> bool:
     for label in labels:
         start = blob.find(label)
         while start != -1:
             tail = blob[start + len(label): start + len(label) + _PROFILE_LABEL_WINDOW]
-            if name in tail:
+            if name in tail and not _label_predicated_of_another_subject(blob, start, target):
                 return True
             start = blob.find(label, start + 1)
     return False
@@ -572,13 +590,14 @@ def _verify_profile_grounding(
     blobs = [blob for blob in blobs if blob]
     if not blobs:
         return []
+    target = re.sub(r"\s+", "", getattr(extraction.profile, "company_name", "") or "")
     dropped: List[str] = []
     for field, labels in _PROFILE_NAME_LABELS.items():
         value = getattr(extraction.profile, field, "") or ""
         core = _HONORIFIC_RE.sub("", re.sub(r"\s+", "", value))
         if len(core) < 2:
             continue
-        if any(_name_sits_next_to_label(blob, core, labels) for blob in blobs):
+        if any(_name_sits_next_to_label(blob, core, labels, target) for blob in blobs):
             continue
         setattr(extraction.profile, field, "")
         evidence = extraction.profile.field_evidence.get(field)

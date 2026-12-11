@@ -90,6 +90,31 @@ def test_historical_mention_far_from_the_label_is_cleared():
     assert extraction.profile.actual_controller == ""
 
 
+def test_label_predicated_of_another_company_does_not_count():
+    """真实标本：2016 年报告书写「前海人寿的实际控制人为姚振华先生」，说的是前海人寿。"""
+    extraction = _extraction(actual_controller="姚振华先生")
+    sources = [
+        _source(
+            "截至本报告书签署日，前海人寿的实际控制人为姚振华先生，其所投资的核心企业基本信息如下。"
+        )
+    ]
+
+    dropped = _verify_profile_grounding(extraction, sources)
+
+    assert "actual_controller" in dropped
+    assert extraction.profile.actual_controller == ""
+
+
+def test_self_reference_before_the_label_still_counts():
+    extraction = _extraction(controlling_shareholder="深圳市地铁集团有限公司")
+    sources = [_source("本公司的控股股东为深圳市地铁集团有限公司，持股27.18%。")]
+
+    dropped = _verify_profile_grounding(extraction, sources)
+
+    assert dropped == []
+    assert extraction.profile.controlling_shareholder == "深圳市地铁集团有限公司"
+
+
 def test_fields_without_a_value_are_left_alone():
     extraction = _extraction()
 
