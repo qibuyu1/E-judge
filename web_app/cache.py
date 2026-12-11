@@ -258,12 +258,14 @@ class ResearchCache:
             return int(cursor.rowcount or 0)
 
     def trim_history(self, limit: Optional[int] = None) -> int:
-        """按条数封顶上历史表，只留最新的 N 份（审计 24）。"""
+        """按条数封顶历史表，只留最新的 N 份（审计 24）。"""
         cap = max(1, int(settings.history_max_rows if limit is None else limit))
         with self._lock, self._connect() as connection:
+            # created_at 是报告自己的时间戳，可能重复；用 rowid 兜底，
+            # 否则同一秒写入的多份报告会随机决定谁被删掉。
             cursor = connection.execute(
                 "DELETE FROM report_history WHERE report_id NOT IN "
-                "(SELECT report_id FROM report_history ORDER BY created_at DESC LIMIT ?)",
+                "(SELECT report_id FROM report_history ORDER BY created_at DESC, rowid DESC LIMIT ?)",
                 (cap,),
             )
             return int(cursor.rowcount or 0)

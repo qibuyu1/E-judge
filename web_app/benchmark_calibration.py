@@ -39,7 +39,9 @@ _TYPE_PRIORS = {
 
 _TYPE_PATTERNS = {
     "对外担保": re.compile(r"担保|保证|或有负债|反担保"),
-    "欠债": re.compile(r"欠债|债务|负债|逾期|违约|未兑付|偿债|有息负债|流动性"),
+    # 只收真正的偿债事件。原来的 负债|债务|流动性 会把「资产负债率」「流动负债」
+    # 这类杠杆/结构指标也记成"欠债"，把标定基准的类别统计污染掉。
+    "欠债": re.compile(r"欠债|债务逾期|逾期|违约|未兑付|偿债"),
     "法律诉讼": re.compile(r"诉讼|仲裁|执行|失信|限高|法院|裁判|处罚"),
     "股权变动": re.compile(r"股权变动|控股权|实际控制人|股东变更|减持|增持|股份转让|控制权变更"),
 }
@@ -101,20 +103,6 @@ def benchmark_type_prior(extraction: ResearchExtraction) -> Optional[float]:
     if not scores:
         return None
     return round(sum(scores) / len(scores), 2)
-
-
-def _has_material_adverse_evidence(extraction: ResearchExtraction) -> bool:
-    if any(float(signal.severity) * float(signal.confidence) >= 45 for signal in extraction.risk_signals):
-        return True
-    if any(float(event.severity) >= 55 for event in extraction.judicial_events):
-        return True
-    if any(relation.risk_level in {"high", "critical"} for relation in extraction.relationships):
-        return True
-    financial_tokens = (
-        "亏损", "净资产为负", "资产负债率", "经营现金流为负", "债务逾期",
-        "债务违约", "无法表示意见", "有息负债",
-    )
-    return any(any(token in f"{fact.metric} {fact.value}" for token in financial_tokens) for fact in extraction.annual_facts)
 
 
 def calibrate_score_with_benchmark(

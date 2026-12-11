@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from .cache import research_cache
 from .config import settings
-from .deepseek_client import DeepSeekConfigurationError, deepseek_client
+from .deepseek_client import DeepSeekConfigurationError, DeepSeekResponseError, deepseek_client
 from .evidence_parser import deterministic_identity, merge_extractions, parse_local_extraction, select_profile_sources
 from .query_utils import EntityQuery, display_model_name, parse_entity_query
 from .risk_engine import build_graph, calculate_risk
@@ -498,6 +498,28 @@ def _cap_decision_cards_to_overall(cards: List[Dict[str, Any]], risk_level: str)
     return result
 
 
+def _identity_fallback_trace(exc: BaseException) -> Dict[str, str]:
+    """主体核验失败要按真实原因写进 trace，不能一律说成格式问题。"""
+    detail = str(exc).strip() or type(exc).__name__
+    if isinstance(exc, DeepSeekResponseError):
+        return _trace("主体核验", f"模型主体核验输出未通过格式校验（{detail}），已使用结构化来源继续核验", "自动修复")
+    logger.warning("主体核验模型调用失败：%s: %s", type(exc).__name__, detail)
+    return _trace("主体核验", f"{type(exc).__name__}：{detail}，已使用结构化来源继续核验", "自动修复")
+
+
+def _subject_name_keys(identity: IdentityResolution) -> List[str]:
+    """主体自身的各种写法，用来判断一条关系是不是关于它的。"""
+    raw = [identity.company_name, identity.short_name, *identity.aliases]
+    return [re.sub(r"\s+", "", value).lower() for value in raw if value]
+
+
+def _name_matches_subject(name: str, subject_keys: Sequence[str]) -> bool:
+    compact = re.sub(r"\s+", "", name or "").lower()
+    if not compact:
+        return False
+    return any(key == compact or key in compact for key in subject_keys)
+
+
 def _sanitize_extraction(
     entity: EntityQuery,
     extraction: ResearchExtraction,
@@ -544,10 +566,18 @@ def _sanitize_extraction(
         elif not profile.field_evidence.get(field_name):
             setattr(profile, field_name, None)
 
+    # 关系图谱直接喂给「关联企业数量」和前端图谱，所以必须和司法事件、风险信号
+    # 一样过主体归因：一篇讲"某客户控股股东"的页面不能把两个陌生公司画进目标企业的关系网。
+    subject_keys = _subject_name_keys(identity_for_scope)
     extraction.relationships = [
         item.model_copy(update={"source_ids": _valid_ids(item.source_ids, allowed)})
         for item in extraction.relationships
         if _valid_ids(item.source_ids, allowed)
+        and (
+            not subject_keys
+            or _name_matches_subject(item.source_name, subject_keys)
+            or _name_matches_subject(item.target_name, subject_keys)
+        )
     ]
     source_map = {source.id: source for source in sources}
     verified_identity = locked_identity or identity_for_scope
@@ -1117,17 +1147,20 @@ async def research_company(
         deepseek_client.reset_usage()
     entity = parse_entity_query(query)
     query = entity.normalized
-    if not settings.deepseek_ready:
-        raise DeepSeekConfigurationError("请先在项目根目录 .env 中配置 DEEPSEEK_API_KEY")
-    if not settings.tavily_ready:
-        raise TavilyConfigurationError("请先在项目根目录 .env 中配置 TAVILY_API_KEY")
 
+    # 命中缓存的报告不需要任何外部服务，所以先查缓存再校验 key：
+    # 缺 key 时用户应该看到库里那份已归档报告，而不是一条配置错误。
     await _notify(progress_callback, 3, "缓存检查", "检查企业名称、股票代码和社会信用代码的可信缓存")
     if not force_refresh:
         cached = research_cache.get(query)
         if cached:
             await _notify(progress_callback, 100, "完成", "已从可信缓存返回完整结果")
             return _cached_report_payload(cached)
+
+    if not settings.deepseek_ready:
+        raise DeepSeekConfigurationError("请先在项目根目录 .env 中配置 DEEPSEEK_API_KEY")
+    if not settings.tavily_ready:
+        raise TavilyConfigurationError("请先在项目根目录 .env 中配置 TAVILY_API_KEY")
 
     trace: List[Dict[str, str]] = []
     search_run = SearchRunResult()
@@ -1197,7 +1230,7 @@ async def research_company(
             try:
                 identity = await _resolve_with_model(query, seed_sources)
             except Exception as exc:
-                trace.append(_trace("主体核验", "模型主体核验未通过格式校验，已使用结构化来源继续核验", "自动修复"))
+                trace.append(_identity_fallback_trace(exc))
         trace.append(_trace("主体核验", f"身份来源{len(identity_run.sources)}个，当前主体：{identity.company_name or '未确认'}"))
 
     provisional_name = (

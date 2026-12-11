@@ -393,18 +393,31 @@ async def resolve_stock_hint(code: str) -> Optional[StockHint]:
     limits = httpx.Limits(max_connections=12, max_keepalive_connections=8)
     async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, limits=limits) as client:
         tasks = [
-            _resolve_cninfo(code, client),
-            _resolve_eastmoney_profile(code, client),
-            _resolve_eastmoney(code, client),
-            _resolve_tencent(code, client),
-            _resolve_sina(code, client),
-            _resolve_baostock(code),
+            asyncio.create_task(coro)
+            for coro in (
+                _resolve_cninfo(code, client),
+                _resolve_eastmoney_profile(code, client),
+                _resolve_eastmoney(code, client),
+                _resolve_tencent(code, client),
+                _resolve_sina(code, client),
+                _resolve_baostock(code),
+            )
         ]
-        try:
-            async with asyncio.timeout(timeout + 0.5):
-                rows = await asyncio.gather(*tasks, return_exceptions=True)
-        except TimeoutError:
-            rows = []
+        # 用 wait 而不是 gather：一个慢源不该让已经到手的五份结果作废。
+        done, pending = await asyncio.wait(tasks, timeout=timeout + 0.5)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+            logger.warning("证券主数据 %d 个源超出 %.1f 秒未返回，已用已完成的 %d 个源算共识",
+                           len(pending), timeout + 0.5, len(done))
+        rows = []
+        for task in done:
+            exc = task.exception()
+            if exc is not None:
+                logger.warning("证券主数据源失败：%s: %s", type(exc).__name__, exc)
+                continue
+            rows.append(task.result())
 
     valid = [item for item in rows if isinstance(item, StockHint) and item.code == code and item.short_name]
     if not valid:
