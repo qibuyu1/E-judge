@@ -22,20 +22,16 @@
 | 9.8.2 | 44c5527 | 审计 14（异常不外泄）、15（失败也落库） |
 | 9.8.3 | d9e18a5 | 审计 10（共享令牌鉴权）、30（布尔配置拼错报错） |
 | 9.8.4 | cbee43d | 审计 21（死依赖）、`.edge.id` 转义、版本号漂移 |
+| 9.8.5 | a46f3a0 | 审计 26、27、28、29、31（检索降级/部分失败不再伪装成正常） |
 
-## 待办（16 项）
+## 待办（11 项）
 
 | 条目 | 主题 | 所属文件 |
 |---|---|---|
-| 26 | `credit_budget` 全流程失效，真实消耗是声称值 3–8 倍 | `search_service.py` |
-| 28 | Tavily 400 降级重试静默丢检索范围、多记 credit | `search_service.py` |
-| 29 | 部分检索失败被记成"全部成功" | `search_service.py` |
-| 27 | `filter_relevant_sources` 用相关性覆盖域名可信度 | `search_service.py` |
 | 22 | `task_manager` 两个字典只增不减；`create_task` 返回值无人保存 | `task_manager.py` |
 | 23 | `purge_expired()` 写好但全仓库没人调用 | `cache.py` / `main.py` |
 | 24 | `report_history` 无上限，`list_history` 先 LIMIT 后过滤 | `cache.py` |
 | 25 | `cache_schema_version` 一改动，历史报告 404 但数据永久留库 | `cache.py` |
-| 31 | 安全与计费核心函数零测试 | `tests/` |
 | R4 | 关系抽取只校验 source_id 存在，不校验主体归属 | `evidence_parser.py` / `report_service.py` |
 | R6 | 主体核验的任意异常被吞成"未通过格式校验" | `listed_profile_resolver.py` |
 | R7 | 外部服务配置检查放在缓存查询之前 | `report_service.py` |
