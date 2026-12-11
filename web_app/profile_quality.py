@@ -78,7 +78,10 @@ def clean_profile_value(field: str, value: Any) -> str:
         candidate = re.split(r"(?:法定代表人|法人代表|经营范围|注册资本|营业执照注册号|统一社会信用代码|成立日期)\s*[:：]?", text, maxsplit=1)[0]
         # 表格页会把整行（含相邻列）一起塞进来，导航区会在地址后面追加「附近公司」。
         candidate = re.split(r"[|｜]", candidate, maxsplit=1)[0].strip(" ：:，,；;。|")
-        candidate = re.split(r"\s+(?=附近|周边|更多|查看|地图|相关|进入)", candidate, maxsplit=1)[0].strip()
+        # 页面导航以「附近公司/附近企业/更多」这类字样贴在地址尾巴上，可能带空格也可能不带。
+        candidate = re.split(
+            r"\s*(?=附近公司|附近企业|周边企业|周边公司|更多|查看|地图|进入)", candidate, maxsplit=1
+        )[0].strip()
         address_markers = ("省", "市", "区", "县", "镇", "乡", "街道", "路", "大道", "号", "工业园", "开发区", "自治州")
         if not (5 <= len(candidate) <= 100) or not any(marker in candidate for marker in address_markers):
             return ""

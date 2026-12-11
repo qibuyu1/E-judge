@@ -62,6 +62,14 @@ def test_registered_address_drops_navigation_tail() -> None:
     )
 
 
+def test_registered_address_drops_a_glued_navigation_tail() -> None:
+    """线上报告实际输出的就是不带空格的形式。"""
+    assert (
+        clean_profile_value("registered_address", "深圳市龙岗区坂田华为总部办公楼附近公司")
+        == "深圳市龙岗区坂田华为总部办公楼"
+    )
+
+
 def test_registered_address_drops_markdown_table_columns() -> None:
     cleaned = clean_profile_value(
         "registered_address",
