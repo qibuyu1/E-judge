@@ -90,7 +90,12 @@ def clean_profile_value(field: str, value: Any) -> str:
         match = re.search(r"[0-9][0-9,]*(?:\.\d+)?\s*(?:万亿|亿|万)?\s*(?:元|人民币|美元|港元)", text)
         return match.group(0).replace(" ", "") if match else ""
     if field == "company_status":
-        for state in ("存续", "在业", "开业", "正常", "注销", "吊销", "迁出", "撤销", "停业", "清算", "歇业"):
+        # 「吊销，未注销」是工商登记里最常见的组合写法。不先剥掉否定尾巴就按词表扫描，
+        # 会命中「注销」——那是企业已经不存在的意思，和「吊销未注销」是两个后果。
+        for negation in ("未注销", "未吊销"):
+            text = text.replace(negation, "")
+        # 顺序按后果从重到轻，别依赖于词表里谁写在前面。
+        for state in ("吊销", "撤销", "注销", "迁出", "停业", "清算", "歇业", "存续", "在业", "开业", "正常"):
             if state in text:
                 return state
         return ""

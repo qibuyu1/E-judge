@@ -882,8 +882,10 @@ def _stock_hint_source(hint: StockHint) -> SearchSource:
 
 
 
-def _profile_backfill_rules() -> Dict[str, Sequence[str]]:
-    # Public company pages use several equivalent labels.  Captures stop before the
+_PROFILE_STATUS_WORDS = "存续|在业|开业|正常|注销|吊销|迁出|撤销|停业|清算|歇业"
+
+
+def _profile_backfill_rules() -> Dict[str, Sequence[str]]:    # Public company pages use several equivalent labels.  Captures stop before the
     # next known label so one long flattened page cannot pour the entire company
     # introduction into the address or legal-person cell.
     stop = r"(?=\s*(?:统一社会信用代码|公司代码|股票代码|证券代码|法定代表人|法人代表|注册地址|公司住所|住所|办公地址|注册资本|注册资金|成立日期|成立时间|经营状态|企业状态|登记状态|所属行业|行业|经营范围|主营业务|主要产品|控股股东|实际控制人|最终控制人)\s*[:：]|[；。\n]|$)"
@@ -907,6 +909,10 @@ def _profile_backfill_rules() -> Dict[str, Sequence[str]]:
             rf"企业状态[:：]\s*(.{{2,30}}?){stop}",
             rf"经营状态[:：]\s*(.{{2,30}}?){stop}",
             rf"登记状态[:：]\s*(.{{2,30}}?){stop}",
+            # 工商表格里点号和冒号等价。天眼查、企查查的移动版渲染成
+            # `经营状态. 存续. 所属地区. 广东省深圳市.`，只认 [:：] 的写法取不到值。
+            # 这里直接限定状态词表 + 长度有限的尾巴，避免把后面的字段一起吞掉。
+            rf"(?:企业状态|经营状态|登记状态)\s*[.．。]\s*((?:{_PROFILE_STATUS_WORDS})[^\s.．。；]{{0,12}})",
         ],
         "established_date": [
             r"(?:成立日期|成立时间)[:：]\s*([0-9]{4}[-/.年][0-9]{1,2}[-/.月][0-9]{1,2}日?)"
