@@ -682,6 +682,13 @@ def _verify_profile_grounding(
         core = _HONORIFIC_RE.sub("", re.sub(r"\s+", "", value))
         if len(core) < 2:
             continue
+        if target and core == target:
+            # 主体自己的全称不可能是法定代表人、实际控制人或控股股东。而主体全称在
+            # 每一页来源里都紧跟着这些标签出现（「法定代表人：方合英。中信银行股份
+            # 有限公司成立于…」），所以只判断"名字在标签附近"会稳定放过这种错。
+            _clear_profile_field(extraction, field)
+            dropped.append(field)
+            continue
         if any(_name_sits_next_to_label(blob, core, labels, target) for blob in blobs):
             continue
         _clear_profile_field(extraction, field)
