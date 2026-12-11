@@ -12,7 +12,7 @@ from .config import settings
 from .cache import research_cache
 from .deepseek_client import DeepSeekConfigurationError, DeepSeekResponseError
 from .query_utils import QueryValidationError
-from .report_service import research_company
+from .report_service import ResearchUnavailableError, research_company
 from .schemas import TaskState
 from .search_service import TavilyConfigurationError, TavilySearchError
 
@@ -27,10 +27,23 @@ _USER_SAFE_ERRORS = (
 )
 _DEFAULT_SAFE_ERROR = "服务内部错误，请稍后重试；如持续失败请联系管理员"
 
+# 主体核验失败不是"内部错误"，用户照着"稍后重试"能做的只有再点一次。
+# 按 code 给可执行的下一步，并且绝不回显异常原文（审计 53）。
+_RESEARCH_UNAVAILABLE_MESSAGES = {
+    "IDENTITY_NOT_VERIFIED": "无法核验该企业主体，请检查企业名称或股票代码后重试",
+    "NO_RELEVANT_SOURCES": "未检索到该企业的公开证据，请改用完整企业全称后重试",
+    "INSUFFICIENT_WEB_EVIDENCE": "公开网页证据不足，请稍后重试或补充企业全称",
+}
+_RESEARCH_UNAVAILABLE_DEFAULT = "未能完成该企业的公开信息核验，请检查企业名称或代码后重试"
+
 
 def user_safe_error(exc: BaseException) -> str:
     if isinstance(exc, QueryValidationError):
         return str(exc)
+    if isinstance(exc, ResearchUnavailableError):
+        return _RESEARCH_UNAVAILABLE_MESSAGES.get(
+            getattr(exc, "code", "") or "", _RESEARCH_UNAVAILABLE_DEFAULT
+        )
     for error_type, message in _USER_SAFE_ERRORS:
         if isinstance(exc, error_type):
             return message
