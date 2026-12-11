@@ -5,29 +5,40 @@
 <meta charset="utf-8"/>
 <meta content="width=device-width, initial-scale=1" name="viewport"/>
 <meta content="#a30c16" name="theme-color"/>
+<script>try{if(new URLSearchParams(location.search).get("query")==="1")document.documentElement.classList.add("direct-query-mode")}catch(_){}</script>
+<style>html.direct-query-mode #landing{display:none!important}html.direct-query-mode #dashboard[hidden]{display:block!important}</style>
 <!-- compatibility-build: 20260802.1 -->
 <title>链网E判｜关联交易欺诈实时风险雷达</title>
-<link href="/static/assets/logo.svg?v=20260802.26" rel="icon" type="image/svg+xml"/>
-<link href="/static/styles.css?v=20260802.26" rel="stylesheet"/>
+<link href="/static/assets/logo.svg?v=20260802.27" rel="icon" type="image/svg+xml"/>
+<link href="/static/styles.css?v=20260802.27" rel="stylesheet"/>
 </head>
 <body data-page="query">
-<main class="dashboard" id="dashboard">
+<section aria-label="链网E判首页" class="landing" id="landing">
+<video autoplay="" class="landing-video" id="heroVideo" loop="" muted="" playsinline="" preload="metadata">
+<source src="/static/assets/video/hero-bg.mp4" type="video/mp4"/>
+</video>
+<div aria-hidden="true" class="landing-fallback"><div class="grid-plane"></div><div class="orb orb-a"></div><div class="orb orb-b"></div><div class="orb orb-c"></div></div>
+<div class="landing-mask"></div>
+<div class="landing-brand" id="landingBrand">
+<img alt="链网E判标志" src="/static/assets/logo.svg?v=20260802.27"/>
+<p class="landing-eyebrow">CORPORATE CREDIT RISK RADAR</p>
+<h1>链网E判</h1>
+<p class="landing-subtitle">面向银行对公信贷的关联交易欺诈实时风险雷达</p>
+<button class="start-button" id="startButton" type="button"><span>开始使用</span><b>→</b></button>
+<p class="landing-hint">移动鼠标唤醒风险雷达</p>
+</div>
+</section>
+<main class="dashboard" hidden="" id="dashboard">
 <header class="topbar">
 <a aria-label="返回查询区" class="brand" href="#searchSection">
-<img alt="" src="/static/assets/logo.svg?v=20260802.26"/>
+<img alt="" src="/static/assets/logo.svg?v=20260802.27"/>
 <span><strong>链网E判</strong><small>面向银行对公信贷的关联交易欺诈实时风险雷达</small></span>
 </a>
 <nav aria-label="页面导航" class="topnav"><a href="#searchSection">风险查询</a><button class="history-nav-button" data-history-open="" type="button">历史查询</button></nav>
 <div class="model-pill"><i></i><span id="modelLabel">DeepSeek V4 Flash + Tavily</span></div>
 </header>
 <section class="search-hero" id="searchSection">
-<div aria-hidden="true" class="orbit-field">
-<div class="orbit-ring ring-a"></div>
-<div class="orbit-ring ring-b"></div>
-<div class="orbit-ring ring-c"></div>
-<div class="orbit-track track-b"><span class="orbit-node"></span><span class="orbit-node node-end"></span></div>
-<div class="orbit-track track-c"><span class="orbit-node"></span><span class="orbit-node node-end"></span></div>
-</div>
+<div class="search-decor decor-one"></div><div class="search-decor decor-two"></div>
 <div class="search-title">
 <span class="section-kicker">REAL-TIME DUE DILIGENCE</span>
 <h2>企业关联交易风险查询</h2>
@@ -57,7 +68,7 @@
 </section>
 </section>
 
-<footer class="footer"><img alt="" src="/static/assets/logo.svg?v=20260802.26"/><span>链网E判 · 关联交易欺诈实时风险雷达</span><small>本系统仅使用公开网页证据进行初筛，不能替代法定尽职调查和人工审批。</small></footer>
+<footer class="footer"><img alt="" src="/static/assets/logo.svg?v=20260802.27"/><span>链网E判 · 关联交易欺诈实时风险雷达</span><small>本系统仅使用公开网页证据进行初筛，不能替代法定尽职调查和人工审批。</small></footer>
 </main>
 <dialog aria-labelledby="errorDialogTitle" class="error-dialog" id="errorDialog">
 <div class="error-dialog-accent"></div>
@@ -66,7 +77,7 @@
 <code id="errorDialogCode"></code>
 <div class="error-dialog-actions"><button id="errorDialogClose" type="button">返回修改查询</button></div>
 </dialog>
-<script defer="" src="/static/query.js?v=20260802.26"></script>
+<script defer="" src="/static/query.js?v=20260802.27"></script>
 
 <aside aria-hidden="true" class="history-drawer" id="historyDrawer">
 <div class="history-backdrop" data-history-close=""></div>

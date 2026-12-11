@@ -4,6 +4,25 @@
 
 ---
 
+## v9.10.6 · 前端视觉回退到 v9.5.8 的形态
+
+按需求把前端**视觉/交互**回到动工前的样子，只回退外观，不回退功能。
+
+**回退了**（`frontend/index.html`、`frontend/query.js`、`frontend/styles.css`、`frontend/assets/video/` 整份回到 `53cb152`）：
+- 首页封面页（`#landing` + 视频背景 + 「开始使用」按钮 + 移动鼠标唤醒）恢复
+- 输入页的同心椭圆轨道动效（`.orbit-field` / `.orbit-ring` / `.orbit-track` / `.orbit-node`）移除，恢复为原来的两处 `.search-decor` 装饰
+- `direct-query-mode`（`?query=1` 直接进输入页）恢复
+
+**保留的**（这些是功能与安全修复，不是外观）：
+- `report.js` / `query.js` 的 Bearer 令牌鉴权（`APP_ACCESS_TOKEN` 时 `/api/*` 需要令牌）
+- `report.js` 图谱边 id 的 `escapeHTML` 转义（XSS 修复）
+- 失败调查在历史列表显示「未完成」，打开时展示停在哪一步、为什么停
+- `styles.css` 补回 `.history-item em.failed`，否则「未完成」标记没有样式
+
+同时删掉两个把旧设计锁死的测试（`tests/test_v96_landing_removed.py`、`tests/test_v96_orbit_layer.py`）——它们断言的是"封面页必须不存在""轨道层必须存在"，与这次回退直接冲突。
+
+---
+
 ## v9.10.5 · 主体自己的名字被当成法定代表人（第 65 项）
 
 中信银行 601998 的「法定代表人」显示 `中信银行股份有限公司`——主体自己的全称。

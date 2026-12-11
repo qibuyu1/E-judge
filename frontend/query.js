@@ -1,6 +1,6 @@
 "use strict";
 
-const CHAIN_BUILD_ID = "20260802.12"; // compatibility: 20260802.5
+const CHAIN_BUILD_ID = "20260802.27"; // compatibility: 20260802.5
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 const escapeHTML = (value) => String(value ?? "").replace(/[&<>'"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#039;", '"': "&quot;" }[ch]));
@@ -95,9 +95,29 @@ async function fetchJSONRetry(url, options = {}, attempts = 3, delayMs = 900) {
   }
 }
 
+const landing = $("#landing");
 const dashboard = $("#dashboard");
+const heroVideo = $("#heroVideo");
+let revealed = false;
+function revealLanding() {
+  if (revealed) return;
+  revealed = true;
+  landing?.classList.add("is-revealed");
+}
+landing?.addEventListener("pointermove", revealLanding, { once: true });
+landing?.addEventListener("touchstart", revealLanding, { once: true, passive: true });
+landing?.addEventListener("keydown", revealLanding, { once: true });
+heroVideo?.addEventListener("error", () => landing?.classList.add("video-missing"));
+setTimeout(() => { if (heroVideo && heroVideo.readyState < 2) landing?.classList.add("video-missing"); }, 1800);
+$("#startButton")?.addEventListener("click", () => {
+  if (landing) landing.hidden = true;
+  if (dashboard) dashboard.hidden = false;
+  window.scrollTo({ top: 0, behavior: "auto" });
+  $("#companyQuery")?.focus();
+});
 
 function openQueryWorkspace({ restoreQuery = false } = {}) {
+  if (landing) landing.hidden = true;
   if (dashboard) dashboard.hidden = false;
   const field = $("#companyQuery");
   if (field) field.value = "";
