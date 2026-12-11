@@ -1,6 +1,6 @@
 "use strict";
 
-const CHAIN_BUILD_ID = "20260802.6"; // compatibility: 20260802.5
+const CHAIN_BUILD_ID = "20260802.7"; // compatibility: 20260802.5
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -88,8 +88,36 @@ function isTransientError(error) {
   return code >= 500 || code === 429;
 }
 
-async function fetchJSON(url, options = {}) {
-  const response = await fetch(url, { cache: "no-store", headers: { "Content-Type": "application/json", "X-Chain-Risk-Build": CHAIN_BUILD_ID, ...(options.headers || {}) }, ...options });
+// 服务端配了 APP_ACCESS_TOKEN 时 /api/* 要 Bearer 令牌。令牌来源：?token= 参数
+// （读一次就存起来并从地址栏抹掉，免得留在浏览记录里）→ sessionStorage。
+const ACCESS_TOKEN_KEY = "chain_access_token";
+function accessToken() {
+  const fromUrl = new URLSearchParams(location.search).get("token");
+  if (fromUrl) {
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, fromUrl);
+    const url = new URL(location.href);
+    url.searchParams.delete("token");
+    history.replaceState(null, "", url.toString());
+    return fromUrl;
+  }
+  return sessionStorage.getItem(ACCESS_TOKEN_KEY) || "";
+}
+function authHeader() {
+  const token = accessToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+function askAccessToken() {
+  const entered = (window.prompt("请输入访问令牌（APP_ACCESS_TOKEN）") || "").trim();
+  if (!entered) return "";
+  sessionStorage.setItem(ACCESS_TOKEN_KEY, entered);
+  return entered;
+}
+
+async function fetchJSON(url, options = {}, allowTokenRetry = true) {
+  const response = await fetch(url, { cache: "no-store", headers: { "Content-Type": "application/json", "X-Chain-Risk-Build": CHAIN_BUILD_ID, ...authHeader(), ...(options.headers || {}) }, ...options });
+  if (response.status === 401 && allowTokenRetry && askAccessToken()) {
+    return fetchJSON(url, options, false);
+  }
   let data = {};
   try { data = await response.json(); } catch (_) { data = {}; }
   if (!response.ok) {

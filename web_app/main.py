@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -29,6 +30,14 @@ if not settings.python_supported:
         settings.python_version,
     )
 
+if settings.exposed_without_token:
+    logging.getLogger(__name__).warning(
+        "APP_HOST=%s 意味着同网段任何人都能访问 %s；当前 APP_ACCESS_TOKEN 为空，"
+        "所有人的报告库对他们是可读的。请在 .env 里设置 APP_ACCESS_TOKEN。",
+        settings.host,
+        f"http://{settings.host}:{settings.port}",
+    )
+
 FRONTEND = ROOT / "frontend"
 app = FastAPI(
     title="链网E判",
@@ -36,6 +45,27 @@ app = FastAPI(
     version=settings.app_version,
 )
 app.mount("/static", StaticFiles(directory=FRONTEND), name="static")
+
+
+@app.middleware("http")
+async def require_access_token(request: Request, call_next):
+    """闸住 /api/*：没有 token 就翻不到别人的报告库。
+
+    /api/health 豁免给探活工具用；页面本身（/、/report、/static）也豁免，
+    token 由页面 JS 补进请求头。/api/config 同样豁免——它只回报"是否需要 token"。
+    """
+    token = settings.access_token
+    path = request.url.path
+    exempt = path in {"/api/health", "/api/config"} or not path.startswith("/api/")
+    if token and not exempt:
+        presented = request.headers.get("authorization", "").strip()
+        expected = f"Bearer {token}"
+        if not secrets.compare_digest(presented, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"detail": "缺少或错误的访问令牌", "code": "UNAUTHORIZED"},
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")

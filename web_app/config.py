@@ -18,13 +18,26 @@ PYTHON_VERSION = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.versio
 # 报告会退化成规则兜底——页面照样出结果，但公司信息、风险分、决策分析全部不可信。
 # 服务器历史上正是因为 Python 3.10 环境静默退化了两三个月，所以这里显式暴露版本状态。
 PYTHON_SUPPORTED = sys.version_info >= (3, 11)
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1", "0:0:0:0:0:0:0:1"}
 
 
 def _as_bool(name: str, default: bool) -> bool:
+    """解析开关型配置；拼错了直接报错。
+
+    以前认不出就当 False，于是 TAVILY_EXTRACT_ENABLED=ture 会静默关掉整条正文抽取
+    通道——页面照样出报告，只是证据凭空少了一半，没有任何人会发现。
+    """
     value = os.getenv(name)
-    if value is None:
+    if value is None or not value.strip():
         return default
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError(
+        f"配置项 {name}={value!r} 无法识别，可用取值：1/true/yes/on 或 0/false/no/off"
+    )
 
 
 def _as_int(name: str, default: int, minimum: int = 0, maximum: int = 1000000) -> int:
@@ -61,13 +74,17 @@ def _extract_depth(name: str, default: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "链网E判"
-    app_version: str = "9.8.2"
-    build_id: str = "20260802.6"
+    app_version: str = "9.8.3"
+    build_id: str = "20260802.7"
     cache_schema_version: str = "45"
     python_version: str = PYTHON_VERSION
     python_supported: bool = PYTHON_SUPPORTED
     host: str = os.getenv("APP_HOST", "127.0.0.1")
     port: int = _as_int("APP_PORT", 8000, 1, 65535)
+    # /api/* 统一共享 token。默认空 = 不校验，单机 127.0.0.1 用起来和以前完全一样；
+    # 一旦把 APP_HOST 改成 0.0.0.0 就必须配上，否则内网任意主机都能翻完整报告库。
+    # shortcut: 单一共享串，不分用户、不过期。要多人长期使用应改走反向代理做身份认证。
+    access_token: str = os.getenv("APP_ACCESS_TOKEN", "").strip()
     # Diagnostic routes (/api/search/debug) make real billed provider calls. They
     # stay off unless a developer opts in, so a stray <img> tag cannot burn credits.
     debug_endpoints: bool = _as_bool("APP_DEBUG_ENDPOINTS", False)
@@ -143,6 +160,11 @@ class Settings:
     @property
     def api_ready(self) -> bool:
         return self.deepseek_ready and self.tavily_ready
+
+    @property
+    def exposed_without_token(self) -> bool:
+        """监听在非回环地址却没有设 token —— 启动时大喊一声。"""
+        return not self.access_token and self.host not in LOOPBACK_HOSTS
 
 
 settings = Settings()
