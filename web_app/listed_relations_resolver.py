@@ -155,6 +155,23 @@ async def _fetch_report(
     return rows, latest
 
 
+_CHANNEL_ACCOUNT = re.compile(r"回购专用|信用交易担保证券账户|信用担保|转融通")
+
+
+def _is_issuer_itself(holder: str, issuer_name: str) -> bool:
+    """判断股东名是否是发行人自己（含回购专户、客户信用担保户等写法）。
+
+    只做精确比较时，「上海浦东发展银行股份有限公司回购专用证券账户」会被当成发行人的大股东，
+    在图谱里凭空生成一条指向发行方自己的持股边。这里只认"发行人全称 + 账户后缀"这一种形态：
+    集团母公司（中国石油天然气集团有限公司）名称以发行人全称为前缀，但它是真正的大股东，必须保留。
+    """
+    if _CHANNEL_ACCOUNT.search(holder):
+        return True
+    left = "".join(holder.split())
+    right = "".join(issuer_name.split())
+    return bool(right) and left.startswith(right)
+
+
 def _bundle_from_rows(
     code: str,
     issuer_name: str,
@@ -168,7 +185,7 @@ def _bundle_from_rows(
     holder_rows: list[tuple[int, str, Optional[float], str]] = []
     for row in rows:
         holder = _first(row, ("HOLDER_NAME", "SHAREHOLDER_NAME", "ORG_NAME"))
-        if not holder or holder == issuer_name:
+        if not holder or _is_issuer_itself(holder, issuer_name):
             continue
         rank_text = _first(row, ("HOLDER_RANK", "RANK"))
         try:

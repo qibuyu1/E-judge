@@ -15,6 +15,7 @@ from web_app.listed_profile_resolver import (
     _market,
     _tonghuashun_profile,
 )
+from web_app.listed_relations_resolver import _bundle_from_rows
 from web_app.profile_quality import profile_value_quality
 from web_app.query_utils import parse_entity_query
 from web_app.schemas import SearchSource
@@ -147,3 +148,37 @@ def test_tonghuashun_accepts_page_of_the_requested_company():
     profile = asyncio.run(_tonghuashun_profile("601668", _PageClient(_OTHER_COMPANY_PAGE)))
     assert profile is not None
     assert profile.company_name == "中国建筑股份有限公司"
+
+
+def _shareholder_names(rows: list[dict[str, str]], issuer_name: str) -> list[str]:
+    _source, relationships = _bundle_from_rows(
+        code="600000",
+        issuer_name=issuer_name,
+        report_name="RPT_TOP10",
+        purpose="十大股东",
+        rows=rows,
+        period="2025-12-31",
+    )
+    return [item.source_name for item in relationships]
+
+
+def test_issuer_channel_accounts_are_not_shareholders():
+    # 回购专用证券账户、客户信用担保证券账户是发行人自己的通道账户。
+    # 旧实现只做 holder == issuer_name 精确比较，于是发行人被自己的回购专户"持股"，
+    # 在关联图谱里凭空多出一条 confidence=0.94 的持股边。
+    rows = [
+        {"HOLDER_NAME": "上海浦东发展银行股份有限公司回购专用证券账户", "HOLDER_RANK": "1", "HOLD_RATIO": "1.2"},
+        {"HOLDER_NAME": "上海浦东发展银行股份有限公司", "HOLDER_RANK": "2", "HOLD_RATIO": "0.9"},
+        {"HOLDER_NAME": "客户信用交易担保证券账户", "HOLDER_RANK": "3", "HOLD_RATIO": "0.7"},
+        {"HOLDER_NAME": "中国移动通信集团有限公司", "HOLDER_RANK": "4", "HOLD_RATIO": "8.4"},
+    ]
+    assert _shareholder_names(rows, "上海浦东发展银行股份有限公司") == ["中国移动通信集团有限公司"]
+
+
+def test_group_parent_is_kept_as_shareholder():
+    # 集团母公司的名称以发行人全称为前缀，但它是真正的控股股东，
+    # 剔除"发行人自己"时不能顺手把它删掉，否则最强的一条持股证据就没了。
+    rows = [
+        {"HOLDER_NAME": "中国石油天然气集团有限公司", "HOLDER_RANK": "1", "HOLD_RATIO": "82.0"},
+    ]
+    assert _shareholder_names(rows, "中国石油天然气股份有限公司") == ["中国石油天然气集团有限公司"]
