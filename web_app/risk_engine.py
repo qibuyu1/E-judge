@@ -102,9 +102,14 @@ CATEGORY_MAP = {
 }
 
 
+# Only phrases that deny the *existence* of the fact count as negation. Severity
+# qualifiers such as "无重大影响" describe an impact, not the fact itself, so they
+# live in INLINE_DENIALS and only apply when they sit directly against the keyword.
 NEGATION_WORDS = (
-    "不存在", "未发生", "未出现", "未被", "不涉及", "无相关", "无重大", "没有", "并无",
+    "不存在", "未发生", "未出现", "未被列入", "未被纳入", "未被", "不涉及", "未涉及", "没有", "并无",
 )
+INLINE_DENIALS = ("无重大", "无相关", "无任何", "无")
+CLAUSE_SPLIT_RE = re.compile(r"[，。；;、\n]")
 RESOLVED_WORDS = (
     "已解除", "已撤销", "已结案", "已清偿", "已结清", "已兑付", "已履行完毕", "已消除", "终结执行",
     "已整改", "已归还", "已偿还", "已终止", "不再承担",
@@ -127,16 +132,29 @@ MATERIAL_ADVERSE_WORDS = (
 STATUS_RISK_WORDS = tuple(dict.fromkeys((*HIGH_RISK_WORDS.keys(), "担保", "欠债", "债务", "限高", "冻结", "亏损", "负净资产")))
 
 
+def _clause_prefix(text: str, position: int, limit: int = 24) -> str:
+    """The part of the clause before `position`, bounded by the previous separator."""
+    start = 0
+    for separator in CLAUSE_SPLIT_RE.finditer(text[:position]):
+        start = separator.end()
+    return text[max(start, position - limit):position]
+
+
 def _keyword_is_negated(text: str, keyword: str) -> bool:
-    matches = list(re.finditer(re.escape(keyword), text or ""))
+    """A denial only counts inside the keyword's own clause and only before it.
+
+    Scanning after the keyword used to let a trailing "无重大影响" erase the fact
+    itself, which turned high-risk filings into clean ones.
+    """
+    value = text or ""
+    matches = list(re.finditer(re.escape(keyword), value))
     if not matches:
         return True
     for match in matches:
-        before = (text or "")[max(0, match.start() - 16):match.start()]
-        around = (text or "")[max(0, match.start() - 16):min(len(text or ""), match.end() + 14)]
-        if any(token in around for token in NEGATION_WORDS):
+        before = _clause_prefix(value, match.start())
+        if any(token in before for token in NEGATION_WORDS):
             continue
-        if re.search(r"(?:无|未|不|没有).{0,8}$", before):
+        if any(before.endswith(token) for token in INLINE_DENIALS):
             continue
         return False
     return True
@@ -259,18 +277,32 @@ def _category(text: str, fallback: str = "business") -> str:
     return fallback
 
 
+_AMOUNT_UNIT_TABLE: tuple[tuple[str, float], ...] = (
+    ("万亿", 1_000_000_000_000.0),
+    ("千万", 10_000_000.0),
+    ("百万", 1_000_000.0),
+    ("亿", 100_000_000.0),
+    ("万", 10_000.0),
+    ("千", 1_000.0),
+)
+
+
+def _amount_multiplier(unit: Optional[str]) -> float:
+    """Map a Chinese amount unit to its multiplier, most specific token first.
+
+    Ordering matters: "万亿元" must not match 亿, "千万元" must not match 万 or 千.
+    """
+    text = (unit or "").lower()
+    for token, multiplier in _AMOUNT_UNIT_TABLE:
+        if token in text:
+            return multiplier
+    return 1.0
+
+
 def _amount_to_yuan(value: Optional[float], unit: Optional[str]) -> float:
     if value is None:
         return 0.0
-    unit_text = (unit or "元").lower()
-    multiplier = 1.0
-    if "亿" in unit_text:
-        multiplier = 100_000_000.0
-    elif "万" in unit_text:
-        multiplier = 10_000.0
-    elif "千" in unit_text:
-        multiplier = 1_000.0
-    return float(value) * multiplier
+    return float(value) * _amount_multiplier(unit)
 
 
 _COMPANY_MENTION_RE = re.compile(r"[\u4e00-\u9fffA-Za-z0-9（）()·&\-]{4,80}?(?:股份有限公司|有限责任公司|集团有限公司|有限公司)")
@@ -452,18 +484,13 @@ def _extract_percent(text: str) -> Optional[float]:
 
 def _extract_amount_from_text(text: str) -> Optional[float]:
     """Parse the first CNY amount in text into yuan; used only for ratios/trends."""
-    match = re.search(r"(-?\d+(?:\.\d+)?)\s*(万亿|亿元|亿|万元|万|元)", text or "")
+    match = re.search(
+        r"(-?\d+(?:\.\d+)?)\s*(万亿|千万|百万|亿元|亿|万元|万|千元|千|元)",
+        (text or "").replace(",", ""),
+    )
     if not match:
         return None
-    value = float(match.group(1))
-    unit = match.group(2)
-    if unit == "万亿":
-        return value * 1_000_000_000_000
-    if unit in {"亿元", "亿"}:
-        return value * 100_000_000
-    if unit in {"万元", "万"}:
-        return value * 10_000
-    return value
+    return float(match.group(1)) * _amount_multiplier(match.group(2))
 
 
 def _is_negative_value(text: str) -> bool:

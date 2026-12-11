@@ -126,6 +126,27 @@ def _as_float(value: Any, default: Optional[float] = None) -> Optional[float]:
     return number
 
 
+_AMOUNT_UNIT_RE = re.compile(r"(万亿|千万|百万|亿元|亿|万元|万|千元|千)")
+
+
+def _amount_parts(value: Any) -> tuple[Optional[float], Optional[str]]:
+    """Split a model amount into (number, detected unit).
+
+    The model often writes the unit inline ("1.2亿元") and leaves `amount_unit`
+    empty; keeping only the number turned 1.2亿 into 1.2 yuan.
+    """
+    if value is None or value == "":
+        return None, None
+    if isinstance(value, (int, float)):
+        return float(value), None
+    text = str(value).strip().replace(",", "")
+    match = re.search(r"-?\d+(?:\.\d+)?", text)
+    if not match:
+        return None, None
+    unit_match = _AMOUNT_UNIT_RE.search(text[match.end():])
+    return float(match.group()), (unit_match.group(1) if unit_match else None)
+
+
 def _as_int(value: Any, default: int = 0) -> int:
     number = _as_float(value, None)
     return default if number is None else int(round(number))
@@ -200,13 +221,14 @@ def _normalize_research_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         relation_type = _as_text(raw.get("relation_type") or raw.get("relation") or raw.get("type"))
         if not source_name or not target_name or not relation_type:
             continue
+        relation_amount, relation_unit = _amount_parts(raw.get("amount"))
         relationships.append({
             "source_name": source_name,
             "target_name": target_name,
             "relation_type": relation_type,
             "share_ratio": _as_float(raw.get("share_ratio"), None),
-            "amount": _as_float(raw.get("amount"), None),
-            "amount_unit": _as_text(raw.get("amount_unit")) or None,
+            "amount": relation_amount,
+            "amount_unit": relation_unit or _as_text(raw.get("amount_unit")) or None,
             "description": _as_text(raw.get("description")),
             "source_ids": _source_ids(raw.get("source_ids")),
             "confidence": _clamp(raw.get("confidence"), 0, 1, 0.5),
@@ -222,12 +244,13 @@ def _normalize_research_payload(payload: Dict[str, Any]) -> Dict[str, Any]:
         title = _as_text(raw.get("title") or raw.get("name") or event_type)
         if not title:
             continue
+        event_amount, event_unit = _amount_parts(raw.get("amount"))
         events.append({
             "event_type": event_type,
             "title": title,
             "event_date": _as_text(raw.get("event_date") or raw.get("date")) or None,
-            "amount": _as_float(raw.get("amount"), None),
-            "amount_unit": _as_text(raw.get("amount_unit")) or None,
+            "amount": event_amount,
+            "amount_unit": event_unit or _as_text(raw.get("amount_unit")) or None,
             "counterparty": _as_text(raw.get("counterparty")) or None,
             "case_number": _as_text(raw.get("case_number")) or None,
             "description": _as_text(raw.get("description")),

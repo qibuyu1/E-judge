@@ -441,15 +441,64 @@ def _risk_excerpt(text: str, match: re.Match[str], limit: int = 180) -> str:
     return re.sub(r"\s+", " ", text[start:end]).strip(" ；。")[:limit]
 
 
+_CLAUSE_SPLIT_RE = re.compile(r"[，。；;、\n]")
+# Phrases that deny the *existence* of the fact.
+_NEGATION_PHRASES = ("不存在", "未发生", "未出现", "未被列入", "未被纳入", "未被", "不涉及", "未涉及", "并无", "没有")
+# Severity qualifiers: only deny the fact when they sit directly against the keyword
+# ("无重大诉讼"), never when they trail a fact ("该事项对公司经营无重大影响").
+_INLINE_DENIALS = ("无重大", "无相关", "无任何", "无")
+# Resolution markers legitimately follow the fact itself ("已履行完毕").
+_RESOLUTION_MARKERS = ("已解除", "已撤销", "已结清", "已清偿", "已履行完毕", "已结案", "终结执行")
+_COMPANY_NAME_RE = re.compile(
+    r"[\u4e00-\u9fffA-Za-z0-9（）()·&\-]{2,40}?(?:股份有限公司|有限责任公司|集团有限公司|有限公司|集团公司)"
+)
+
+
+def _clause_bounds(text: str, position: int) -> tuple[int, int]:
+    start = 0
+    for separator in _CLAUSE_SPLIT_RE.finditer(text[:position]):
+        start = separator.end()
+    end_match = _CLAUSE_SPLIT_RE.search(text, position)
+    return start, (end_match.start() if end_match else len(text))
+
+
+def _clause_prefix(text: str, position: int, limit: int = 24) -> str:
+    start, _ = _clause_bounds(text, position)
+    return text[max(start, position - limit):position]
+
+
 def _risk_match_is_negated(text: str, match: re.Match[str]) -> bool:
-    window = text[max(0, match.start() - 18):min(len(text), match.end() + 18)]
-    before = text[max(0, match.start() - 14):match.start()]
-    negations = ("不存在", "未发生", "未出现", "未被列入", "未被纳入", "不涉及", "无相关", "无重大", "已解除", "已撤销", "已结清", "已清偿")
-    if any(token in window for token in negations):
+    """A denial only counts before the keyword and inside its own clause.
+
+    Scanning the text after the keyword let the boilerplate "对公司经营无重大影响"
+    erase the default record itself, turning high-risk filings into clean ones.
+    """
+    start, end = _clause_bounds(text, match.start())
+    if any(token in text[start:end] for token in _RESOLUTION_MARKERS):
         return True
-    if before.endswith("无") or before.endswith("没有"):
+    before = _clause_prefix(text, match.start())
+    if any(token in before for token in _NEGATION_PHRASES):
         return True
-    return False
+    return any(before.endswith(token) for token in _INLINE_DENIALS)
+
+
+def _match_is_about_target(source: SearchSource, raw: str, match: re.Match[str], aliases: list[str]) -> bool:
+    """Attribute a single risk hit to the target instead of whoever else the page names."""
+    compact_aliases = [(token, len(token)) for token in (_compact(alias) for alias in aliases) if token]
+    title = _compact(source.title)
+    if any(length >= 2 and token in title for token, length in compact_aliases):
+        return True
+    start, end = _clause_bounds(raw, match.start())
+    clause_raw = raw[start:end]
+    clause = _compact(clause_raw)
+    alias_tokens = {token for token, _ in compact_aliases}
+    named = [name for name in _COMPANY_NAME_RE.findall(clause_raw) if _compact(name) not in alias_tokens]
+    if named:
+        # The clause names some other company; keep it only if the target is named too.
+        return any(length >= 4 and token in clause for token, length in compact_aliases)
+    window_start = max(0, match.start() - 60)
+    window = _compact(raw[window_start:min(len(raw), match.end() + 60)])
+    return any(length >= 4 and token in window for token, length in compact_aliases)
 
 
 def explicit_risk_signals(
@@ -463,14 +512,18 @@ def explicit_risk_signals(
     retained for review but cannot by itself create a high-risk conclusion unless it
     contains concrete identifiers such as amount, date or case/announcement number.
     """
+    aliases = _identity_aliases(entity, identity)
     grouped: dict[tuple[str, str], dict[str, object]] = {}
     for source in sources:
         if not _source_is_about_target(source, entity, identity):
             continue
+        structured = source.source_type.startswith("structured")
         raw = _text(source)
         for category, title, severity, pattern in ADVERSE_SIGNAL_PATTERNS:
             match = pattern.search(raw)
             if not match or _risk_match_is_negated(raw, match):
+                continue
+            if not structured and not _match_is_about_target(source, raw, match, aliases):
                 continue
             description = _risk_excerpt(raw, match)
             key = (category, title)
