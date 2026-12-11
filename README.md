@@ -1,4 +1,4 @@
-# 链网E判 v9.8.0
+# 链网E判 v9.8.1
 
 面向银行对公授信与企业合作审查的企业公开信息、关联关系、经营偿债与履约风险分析系统。
 输入企业名称或股票代码，系统检索公开证据、抽取结构化事实、构建关联图谱，输出低/中/高三档风险结论与审查建议。
@@ -73,7 +73,7 @@ python start_web.py
 - `/api/config`：版本、模型、检索与模型服务状态。
 - `/api/health`：后端、缓存与 API 准备状态。
 - `/api/stock/debug?q=600282`：股票代码解析诊断。
-- `/api/search/debug?q=企业名称或代码`：Tavily 身份检索诊断。
+- `/api/search/debug?q=企业名称或代码`：Tavily 身份检索诊断。默认关闭，需 `APP_DEBUG_ENDPOINTS=1` 才开放（每请求消耗 1 个 credit）。
 - `/api/tavily/usage`：Tavily 套餐、已用额度与上限（不消耗 credit）。
 
 ## 测试
@@ -95,7 +95,7 @@ python -m pytest -q
 - `docs/risk-scoring.md`：风险评分规则与外部基准审计。
 - `docs/data-accuracy.md`：数据来源与准确性边界。
 - `docs/api-and-video.md`：API 与首页视频配置。
-- `docs/CHANGELOG.md`：历次版本变更（v9.2 → v9.8.0）。
+- `docs/CHANGELOG.md`：历次版本变更（v9.2 → v9.8.1）。
 - `docs/release-notes-8.4.1.md`、`docs/architecture-and-deployment-v8.4.1.docx`：历史版本资料。
 
 用户提供的 `benchmark.xlsx` 不随项目分发、不在运行时读取，也不存在按企业名称查人工等级并强制改分的逻辑。

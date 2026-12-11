@@ -61,13 +61,16 @@ def _extract_depth(name: str, default: str) -> str:
 @dataclass(frozen=True)
 class Settings:
     app_name: str = "链网E判"
-    app_version: str = "9.8.0"
+    app_version: str = "9.8.1"
     build_id: str = "20260802.6"
     cache_schema_version: str = "45"
     python_version: str = PYTHON_VERSION
     python_supported: bool = PYTHON_SUPPORTED
     host: str = os.getenv("APP_HOST", "127.0.0.1")
     port: int = _as_int("APP_PORT", 8000, 1, 65535)
+    # Diagnostic routes (/api/search/debug) make real billed provider calls. They
+    # stay off unless a developer opts in, so a stray <img> tag cannot burn credits.
+    debug_endpoints: bool = _as_bool("APP_DEBUG_ENDPOINTS", False)
 
     deepseek_base_url: str = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
     deepseek_api_key: str = os.getenv("DEEPSEEK_API_KEY", "").strip()

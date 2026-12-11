@@ -102,13 +102,18 @@ def parse_entity_query(value: str) -> EntityQuery:
     if stock_code:
         return EntityQuery(raw=value, normalized=stock_code, query_type="stock_code")
 
-    # A code-like value should fail clearly instead of falling through as a company name.
-    if re.fullmatch(r"[0-9A-Za-z._:-]+", normalized):
+    # Only real code shapes fail here. The old [0-9A-Za-z._:-]+ test rejected
+    # every latin company name (BYD, Apple, Siemens, Bosch) as a malformed code.
+    if re.fullmatch(r"\d{4,5}|\d{7,}", normalized):
         raise QueryValidationError(
             "代码格式不正确：支持6位股票代码、SH/SZ/BJ前后缀格式，或18位统一社会信用代码"
         )
 
-    if len(normalized) < 4:
+    # A short latin name such as BYD or 3M is legitimate; a short CJK fragment is not.
+    latin_name = bool(
+        re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z&.\-]*", normalized) and re.search(r"[A-Za-z]", normalized)
+    )
+    if len(normalized) < (2 if latin_name else 4):
         raise QueryValidationError(
             "企业名称过短，请输入完整企业名称（例如「比亚迪股份有限公司」），或直接输入 6 位股票代码"
         )

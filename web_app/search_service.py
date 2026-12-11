@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 import re
 import time
@@ -128,21 +129,43 @@ def _is_noise_host(hostname: str) -> bool:
     return any(hostname == host or hostname.endswith("." + host) for host in NOISE_HOSTS)
 
 
+_NUMERIC_HOST_RE = re.compile(r"[0-9.]+|0[xX][0-9a-fA-F]+|[0-9]+")
+_CLOUD_METADATA_HOSTS = frozenset({"metadata", "metadata.google.internal", "instance-data"})
+
+
 def _is_public_url(url: str) -> bool:
+    """Reject loopback, private and link-local hosts, in every spelling.
+
+    A literal string-prefix blacklist let ``http://2130706433/``,
+    ``http://0x7f000001/``, ``http://[::1]/``, ``http://172.30.0.1/`` and
+    ``http://metadata.google.internal/`` through. Numeric hosts are folded into
+    a real address first, and a numeric-looking host that cannot be parsed as an
+    address is refused rather than trusted.
+    """
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"http", "https"}:
         return False
-    hostname = (parsed.hostname or "").lower()
+    hostname = (parsed.hostname or "").strip().lower().rstrip(".")
     if not hostname or _is_noise_host(hostname):
         return False
-    blocked = (
-        hostname == "localhost" or hostname.startswith("127.") or hostname.startswith("10.")
-        or hostname.startswith("192.168.") or hostname.startswith("169.254.")
-        or hostname.startswith("172.16.") or hostname.startswith("172.17.")
-        or hostname.startswith("172.18.") or hostname.startswith("172.19.")
-        or hostname.startswith("172.2")
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        return False
+    if hostname in _CLOUD_METADATA_HOSTS:
+        return False
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        # Not a literal address: a numeric-only host is an obfuscated one
+        # (decimal, hex or octal form) and resolvers do accept those.
+        return not _NUMERIC_HOST_RE.fullmatch(hostname)
+    return not (
+        address.is_private
+        or address.is_loopback
+        or address.is_link_local
+        or address.is_reserved
+        or address.is_multicast
+        or address.is_unspecified
     )
-    return not blocked
 
 
 def _host_matches(hostname: str, fragment: str) -> bool:

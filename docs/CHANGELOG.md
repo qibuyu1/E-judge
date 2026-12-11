@@ -1,8 +1,19 @@
 # 链网E判 变更记录
 
-本文件汇总历史版本变更（v9.2 → v9.8.0）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
+本文件汇总历史版本变更（v9.2 → v9.8.1）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
 
 ---
+
+## v9.8.1 · 关掉两个白烧钱的接口、来源 URL 闸门认得出伪装、拉丁企业名不再被当成错代码（审计 11/12/13/20）
+
+- **删掉 `/api/analyze`**（审计 11）。它绕过 `TaskManager` 的 6 并发 semaphore、不去重、不限流，是全系统唯一的限费闸门缺口；前端与 README 都没有调用方，属死接口。删除同时消掉了它把未知异常伪装成 422 的行为。
+- **`/api/search/debug` 默认关闭**（审计 12）。该路由每请求真实消耗 1 个 Tavily credit，原本只校验 `q` 长度、无鉴权无限流——内网任意页面放一个 `<img src=".../api/search/debug?q=xx">` 就能把额度刷干，之后所有正式查询被 503 拖死。现改为需 `APP_DEBUG_ENDPOINTS=1` 才开放，默认返回 404。
+- **`_is_public_url` 改为真实地址归一**（审计 13）。原先是字符串前缀黑名单，`http://2130706433/`、`http://0x7f000001/`、`http://0177.0.0.1/`、`http://[::1]/`、`http://[fd00::1]/`、`http://[fe80::1]/`、`http://localhost./`、`http://foo.localhost/`、`http://0.0.0.0/`、`http://172.30.0.1/`、`http://172.31.255.255/`、`http://metadata.google.internal/` 全部放行。现在主机名先经 `ipaddress.ip_address` 解析，按 `is_private/is_loopback/is_link_local/is_reserved/is_multicast/is_unspecified` 判定；十进制/十六进制/八进制写法的纯数字主机因无法解析一律拒绝；另拦 `.localhost` 后缀与云元数据主机名。
+- **纯字母企业名不再被当成"代码格式不正确"**（审计 20）。原判据是"只含 `[0-9A-Za-z._:-]` 就报错"，导致 `BYD`、`Apple`、`Siemens`、`Bosch`、`3M` 全部被拒。现只有真正的代码形状（纯 6 位数字之外的 4-5 位或 7 位以上纯数字）才报代码格式错误，其余落到名称分支；拉丁名的长度下限放宽到 2，中文名仍要求 4 字以上。
+
+升级提示：
+- 需要用 `/api/search/debug` 做诊断时，在 `.env` 加 `APP_DEBUG_ENDPOINTS=1`（新增配置项，默认 0）。
+- 若曾有外部脚本调用 `/api/analyze`，改调 `POST /api/research` + 轮询 `GET /api/research/{task_id}`。
 
 ## v9.8.0 · 上限取最严、上年同期不算当期、缓释与建议不再自相矛盾（审计 16/17/18/19）
 

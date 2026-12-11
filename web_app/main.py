@@ -12,7 +12,6 @@ from fastapi.staticfiles import StaticFiles
 from .cache import research_cache
 from .config import ROOT, settings
 from .query_utils import QueryValidationError, display_model_name, parse_entity_query
-from .report_service import research_company
 from .schemas import AnalyzeRequest
 from .search_service import TavilyConfigurationError, TavilySearchError, tavily_search_client
 from .task_manager import task_manager
@@ -168,21 +167,11 @@ def read_report(report_id: str) -> Dict[str, Any]:
     return report
 
 
-@app.post("/api/analyze")
-async def analyze_blocking(request: AnalyzeRequest) -> Dict[str, Any]:
-    try:
-        return await research_company(request.query, request.force_refresh)
-    except (QueryValidationError, ValueError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (TavilyConfigurationError, TavilySearchError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except Exception as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
 @app.get("/api/search/debug")
 async def search_debug(q: str = Query(min_length=2, max_length=120)) -> Dict[str, Any]:
     """Runs one real Tavily identity search. It consumes one Tavily credit."""
+    if not settings.debug_endpoints:
+        raise HTTPException(status_code=404, detail="接口未启用")
     if not settings.tavily_ready:
         raise HTTPException(status_code=503, detail="未配置 TAVILY_API_KEY")
     try:

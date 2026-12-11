@@ -53,6 +53,6 @@ uv pip install --python venv312/bin/python -r requirements.txt
 - `/api/config`：版本、模型、搜索服务状态。
 - `/api/health`：后端、缓存和API准备状态。
 - `/api/stock/debug?q=600282`：股票代码结构化解析诊断。
-- `/api/search/debug?q=企业名称或代码`：Tavily身份检索诊断。
+- `/api/search/debug?q=企业名称或代码`：Tavily身份检索诊断。默认关闭，需 `APP_DEBUG_ENDPOINTS=1`，每请求消耗1个credit。
 
 - `/api/tavily/usage`：读取Tavily账户真实套餐、已用额度和上限，不消耗搜索credit。
