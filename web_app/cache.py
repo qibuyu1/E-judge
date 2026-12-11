@@ -201,6 +201,7 @@ class ResearchCache:
                 "credit_code": company.get("credit_code"),
                 "risk_level": summary.get("risk_level"),
                 "risk_score": summary.get("risk_score"),
+                "status": str(summary.get("status") or "completed"),
                 "created_at": row["created_at"],
             })
         return items

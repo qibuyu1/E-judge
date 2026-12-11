@@ -233,7 +233,7 @@ async function loadHistory() {
     const data = await fetchJSON("/api/history?limit=30");
     const items = data.items || [];
     list.innerHTML = items.length ? items.map((item) => `<article class="history-item" data-report-id="${escapeHTML(item.report_id)}">
-      <button type="button" class="history-open"><span><strong>${escapeHTML(item.company_name || item.query)}</strong><small>${escapeHTML(item.stock_code || item.credit_code || item.query || "")}</small></span><em class="${riskClass(item.risk_level)}">${escapeHTML(item.risk_level || "已完成")}</em></button>
+      <button type="button" class="history-open"><span><strong>${escapeHTML(item.company_name || item.query)}</strong><small>${escapeHTML(item.stock_code || item.credit_code || item.query || "")}</small></span>${item.status === "failed" ? '<em class="failed">未完成</em>' : `<em class="${riskClass(item.risk_level)}">${escapeHTML(item.risk_level || "已完成")}</em>`}</button>
       <time>${escapeHTML(item.created_at || "")}</time>
     </article>`).join("") : '<p class="history-empty">暂无历史查询。完成一次企业查询后会自动保留完整报告。</p>';
     $$(".history-open", list).forEach((button) => button.addEventListener("click", () => goToReport(button.closest(".history-item").dataset.reportId)));

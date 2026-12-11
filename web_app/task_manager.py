@@ -9,10 +9,31 @@ from uuid import uuid4
 
 from .config import settings
 from .cache import research_cache
+from .deepseek_client import DeepSeekConfigurationError, DeepSeekResponseError
+from .query_utils import QueryValidationError
 from .report_service import research_company
 from .schemas import TaskState
+from .search_service import TavilyConfigurationError, TavilySearchError
 
 logger = logging.getLogger(__name__)
+
+# 异常原文只进服务端日志；浏览器里只看到这句固定文案（审计 14）。
+_USER_SAFE_ERRORS = (
+    (TavilyConfigurationError, "检索服务未配置，请联系管理员"),
+    (TavilySearchError, "检索服务暂时不可用，请稍后重试"),
+    (DeepSeekConfigurationError, "模型服务未配置，请联系管理员"),
+    (DeepSeekResponseError, "模型返回结果异常，请稍后重试"),
+)
+_DEFAULT_SAFE_ERROR = "服务内部错误，请稍后重试；如持续失败请联系管理员"
+
+
+def user_safe_error(exc: BaseException) -> str:
+    if isinstance(exc, QueryValidationError):
+        return str(exc)
+    for error_type, message in _USER_SAFE_ERRORS:
+        if isinstance(exc, error_type):
+            return message
+    return _DEFAULT_SAFE_ERROR
 
 
 class TaskManager:
@@ -64,15 +85,40 @@ class TaskManager:
             except Exception as exc:
                 logger.exception("尽调任务失败")
                 with self._lock:
-                    current_progress = self._states[task_id].progress
+                    stuck = self._states[task_id]
+                    current_progress = stuck.progress
+                    failure_stage = stuck.stage
+                safe_message = user_safe_error(exc)
+                error_code = getattr(exc, "code", type(exc).__name__)
+                failure_report_id = f"failed-{task_id}"
+                try:
+                    # 失败的调查也要留痕：一次可能已经烧掉几十个 Tavily credits，
+                    # 只改内存状态等于让用户重试时再付一遍钱（审计 15）。
+                    # shortcut: 还没把已消耗的 credits 带出来，要等 research_company
+                    # 支持异常携带用量再说。
+                    research_cache.archive({
+                        "report_id": failure_report_id,
+                        "query": query,
+                        "company": {"name": query},
+                        "summary": {
+                            "status": "failed",
+                            "scoring_version": settings.cache_schema_version,
+                            "failure_stage": failure_stage,
+                            "failure_message": safe_message,
+                            "error_code": error_code,
+                        },
+                    })
+                except Exception:
+                    logger.exception("失败记录归档失败，任务状态仍会更新")
                 self._update(
                     task_id,
                     status="failed",
                     progress=min(99, current_progress),
                     stage="失败",
                     message="尽调任务未完成",
-                    error=str(exc),
-                    error_code=getattr(exc, "code", type(exc).__name__),
+                    error=safe_message,
+                    error_code=error_code,
+                    report_id=failure_report_id,
                 )
 
     def _update(self, task_id: str, **changes: Any) -> None:

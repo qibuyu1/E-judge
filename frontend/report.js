@@ -1148,6 +1148,17 @@ $$('[data-history-open]').forEach((button) => button.addEventListener("click", o
 $$('[data-history-close]').forEach((button) => button.addEventListener("click", closeHistoryDrawer));
 document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeHistoryDrawer(); });
 
+// 失败的调查也留在历史里（审计 15）。打开它时说明停在哪一步、为什么停，
+// 而不是渲染一份到处是"—"的空报告让人以为企业很干净。
+function showFailedRunSummary(report) {
+  const veil = $("#reportLoadingVeil");
+  if (!veil) return;
+  const summary = report.summary || {};
+  const name = report.company?.name || report.query || "该企业";
+  const stage = summary.failure_stage || "未记录";
+  const reason = summary.failure_message || "服务内部错误，请稍后重试。";
+  veil.innerHTML = `<div class="report-load-error"><strong>这次调查没有跑完</strong><p>${escapeHTML(name)} 的尽调在「${escapeHTML(stage)}」阶段中断：${escapeHTML(reason)}</p><p>记录保留下来，是因为这次已经消耗了检索与模型额度，重试前可以先确认查询是否需要调整。</p><a href="/">返回查询</a></div>`;
+}
 function showReportLoadError(message) {
   const veil = $("#reportLoadingVeil");
   if (!veil) return;
@@ -1163,6 +1174,10 @@ async function loadReportFromLocation() {
     let report;
     try { report = await fetchJSONRetry(`/api/reports/${encodeURIComponent(id)}`); }
     catch (_) { report = await fetchJSONRetry(`/api/history/${encodeURIComponent(id)}`); }
+    if (report?.summary?.status === "failed") {
+      showFailedRunSummary(report);
+      return;
+    }
     state.report = report;
     renderReport(report);
     document.title = `${report.company?.short_name || report.company?.name || "企业"}｜链网E判完整报告`;
