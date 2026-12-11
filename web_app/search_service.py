@@ -69,6 +69,14 @@ OFFICIAL_LISTED_DOMAINS = (
     "cninfo.com.cn", "sse.com.cn", "szse.cn", "bse.cn", "neeq.com.cn", "csrc.gov.cn"
 )
 
+# 工商登记页（统一社会信用代码、经营状态）只在这几个站点的正文里稳定出现。
+# 不加这份白名单时，Tavily 会把"工商登记 统一社会信用代码"理解成年报关键词，
+# 返回一堆公告 PDF，登记字段一个都拿不到。
+REGISTRATION_RECORD_DOMAINS = (
+    "tianyancha.com", "qcc.com", "aiqicha.baidu.com",
+    "gsxt.gov.cn", "creditchina.gov.cn", "xcc.cn",
+)
+
 
 class TavilyConfigurationError(RuntimeError):
     code = "TAVILY_NOT_CONFIGURED"
@@ -339,9 +347,12 @@ def build_followup_plans(
     hint = f' "{identifier}"' if identifier else ""
     if need_profile:
         plans.extend([
+            # 登记字段不走 identifier hint：股票代码会把结果拉向公告和年报 PDF，
+            # 而统一社会信用代码、经营状态只写在工商登记页上。
             SearchPlan(
-                f'"{company_name}"{hint} 工商登记 统一社会信用代码 法定代表人 注册资本 注册地址 成立日期 登记状态',
-                "工商法定字段定向补全", "advanced", 8,
+                f'"{company_name}" 工商登记 统一社会信用代码 法定代表人 注册资本 注册地址 成立日期 经营状态',
+                "工商法定字段定向补全", "basic", 8,
+                include_domains=REGISTRATION_RECORD_DOMAINS,
             ),
             SearchPlan(
                 f'"{company_name}"{hint} 最新年度报告 公司简介 注册地址 注册资本 法定代表人 主营业务 主要产品',

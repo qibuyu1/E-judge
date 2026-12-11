@@ -1022,7 +1022,12 @@ def _followup_needs(
     coverage = _theme_counts(sources)
     failed_lanes = failed_lanes or set()
     p = extraction.profile
-    need_profile = "profile" in failed_lanes or _critical_missing(extraction) > 0 or coverage["profile"] < 3
+    need_profile = (
+        "profile" in failed_lanes
+        or _critical_missing(extraction) > 0
+        or not p.credit_code
+        or coverage["profile"] < 3
+    )
     need_relationships = (
         "relations" in failed_lanes
         or not p.controlling_shareholder
