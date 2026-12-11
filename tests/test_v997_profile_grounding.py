@@ -6,9 +6,11 @@
 「控股股东为深圳市地铁集团，持股27.18%」。更严重的是
 `web_app/evidence_parser.py` 会把这个值变成一条「实际控制」关系画进图谱。
 
-把整份报告 40 个来源的标题+正文全部搜一遍，「姚振华」零命中——这个值是模型
-凭记忆生成的。这里给姓名类字段加落地校验：在来源原文里找不到就清空、列入缺失、
-写一条 decision_trace，而不是让它继续冒充事实。
+把整份报告 40 个来源的标题+正文全部搜一遍，「姚振华」唯一的命中是一个 2016-04-09
+披露的年报 PDF——那是宝能系举牌年代的股东方人物。所以判据不能是"名字在某个来源里
+出现过"，那会把历史人物放行；必须是"名字紧跟「实际控制人」这类标签出现"。这里给
+姓名类字段加落地校验：在来源里贴不到标签就清空、列入缺失、写一条 decision_trace，
+而不是让它继续冒充事实。
 """
 
 from __future__ import annotations
@@ -70,6 +72,22 @@ def test_whitespace_inside_the_name_does_not_block_a_match():
 
     assert dropped == []
     assert extraction.profile.controlling_shareholder == "深圳市地铁集团 有限公司"
+
+
+def test_historical_mention_far_from_the_label_is_cleared():
+    """真实标本：姚振华在 2016 年报里出现过，但那不是当前实际控制人。"""
+    extraction = _extraction(actual_controller="姚振华先生")
+    sources = [
+        _source(
+            "2016年4月披露的年度报告显示，钜盛华及其一致行动人前海人寿的姚振华通过二级市场增持成为第一大股东。"
+            "公司控股股东为深圳市地铁集团有限公司，持股27.18%。"
+        )
+    ]
+
+    dropped = _verify_profile_grounding(extraction, sources)
+
+    assert "actual_controller" in dropped
+    assert extraction.profile.actual_controller == ""
 
 
 def test_fields_without_a_value_are_left_alone():

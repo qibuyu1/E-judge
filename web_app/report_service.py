@@ -529,32 +529,56 @@ _PROFILE_NAME_FIELDS = {
     "controlling_shareholder": "控股股东",
 }
 
+# 名字必须在来源里紧跟这些标签出现。只要求"名字在某个来源里出现过"远远不够。
+_PROFILE_NAME_LABELS = {
+    "legal_person": ("法定代表人", "法人代表"),
+    "actual_controller": ("实际控制人", "实控人"),
+    "controlling_shareholder": ("控股股东", "第一大股东"),
+}
+
+_PROFILE_LABEL_WINDOW = 24
+
+
+def _name_sits_next_to_label(blob: str, name: str, labels: Sequence[str]) -> bool:
+    for label in labels:
+        start = blob.find(label)
+        while start != -1:
+            tail = blob[start + len(label): start + len(label) + _PROFILE_LABEL_WINDOW]
+            if name in tail:
+                return True
+            start = blob.find(label, start + 1)
+    return False
+
 
 def _verify_profile_grounding(
     extraction: ResearchExtraction,
     sources: Sequence[SearchSource],
 ) -> List[str]:
-    """姓名类档案字段必须能在这批来源原文里找到，否则视为无据填列。
+    """姓名类档案字段必须在来源里紧跟它的标签出现，否则视为无据填列。
 
-    模型会凭训练记忆补出"业内知名人物"：实测查询 000002（万科）时，报告把实际
-    控制人写成「姚振华先生」，而把 40 个来源的标题和正文全搜一遍零命中。这类值
-    随后会被画成一条「实际控制」关系进图谱，比直接缺字段危险得多。
+    只要求"名字在某个来源里出现过"是不够的：实测查询 000002（万科）时，报告把实际
+    控制人写成「姚振华先生」，而 40 个来源里唯一命中「姚振华」的是 2016-04-09 披露
+    的年报 PDF——那是宝能系举牌年代的股东方人物，不是当前实际控制人。所以判据改成
+    "名字必须出现在「实际控制人」这类标签后面 24 字之内"。
     """
-    haystack = " ".join(
+    blobs = [
         re.sub(
             r"\s+",
             "",
             f"{getattr(source, 'title', '') or ''}{getattr(source, 'text', '') or ''}",
         )
         for source in sources
-    )
-    if not haystack:
+    ]
+    blobs = [blob for blob in blobs if blob]
+    if not blobs:
         return []
     dropped: List[str] = []
-    for field in _PROFILE_NAME_FIELDS:
+    for field, labels in _PROFILE_NAME_LABELS.items():
         value = getattr(extraction.profile, field, "") or ""
         core = _HONORIFIC_RE.sub("", re.sub(r"\s+", "", value))
-        if len(core) < 2 or core in haystack:
+        if len(core) < 2:
+            continue
+        if any(_name_sits_next_to_label(blob, core, labels) for blob in blobs):
             continue
         setattr(extraction.profile, field, "")
         evidence = extraction.profile.field_evidence.get(field)

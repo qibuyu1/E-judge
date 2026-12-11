@@ -9,10 +9,11 @@
 万科 000002 的真实报告里，**实际控制人显示成「姚振华先生」**——那是 2016 年宝能系举牌时的人物，真实值是深圳市人民政府国资委（经深铁集团持股）。同一份报告一边把「实际控制人（当前）」列进 `missing_fields`，一边把它当事实摆在档案卡片上。
 
 - 危害不止于显示错：`web_app/evidence_parser.py:718` 会拿 `profile.actual_controller` 生成一条 `relation_type="实际控制"` 的关系，幻觉因此变成图谱里的一条边并计入「关联企业数量」。
-- 修复：`web_app/report_service.py` 新增 `_verify_profile_grounding()`，在 `research_company` 内存态里把 `legal_person` / `actual_controller` / `controlling_shareholder` 三个值去掉称谓（先生/女士/同志/博士/教授）和空白后，去本次**全部来源的标题+正文**里找；找不到就清空该字段、清掉它的 `field_evidence` 引用，并在 `missing_fields` 里写明「来源原文未出现，已清空待核验」，同时写一条 `decision_trace`。
-- 为什么必须在这个位置做：缓存会把来源正文剥成只剩 title+url，把这份报告的所有来源全搜一遍，「姚振华」是 0 命中的——**事后离线校验根本做不了**。所以校验只能在 `research_cache.set()` 之前的内存态完成。
+- 修复：`web_app/report_service.py` 新增 `_verify_profile_grounding()`，在 `research_company` 内存态里把 `legal_person` / `actual_controller` / `controlling_shareholder` 三个值去掉称谓（先生/女士/同志/博士/教授）和空白后，要求它**紧跟「实际控制人」「控股股东」「法定代表人」这类标签出现在某条来源里**（标签后 24 字内）；贴不到标签就清空该字段、清掉它的 `field_evidence` 引用，并在 `missing_fields` 里写明「来源原文未出现，已清空待核验」，同时写一条 `decision_trace`。
+- 为什么判据是"贴近标签"而不是"出现过"：第一版用的是"名字在任一来源里出现过就放行"，结果实测仍然放行——因为 40 个来源里确实有一条 2016-04-09 披露的年报 PDF 提到了「姚振华」（宝能系举牌年代的第一大股东）。**名字在历史公告里出现过，不等于它是当前的实际控制人**，所以收紧成标签邻近。
+- 为什么必须在这个位置做：缓存会把来源正文剥成只剩 title+url，已归档报告的所有来源里搜「姚振华」是 0 命中的——**事后离线校验根本做不了**。所以校验只能在 `research_cache.set()` 之前的内存态完成。
 - 保守边界：没有任何来源正文时直接跳过（不做判断），宁可漏杀也不误杀；只有 2 字以上的名称参与校验。
-- 新增 `tests/test_v997_profile_grounding.py`（6 例）。
+- 新增 `tests/test_v997_profile_grounding.py`（7 例，含"历史提及不得放行"这一条）。
 
 ---
 
