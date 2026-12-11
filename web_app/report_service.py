@@ -1070,6 +1070,24 @@ def _backfill_profile_from_relationships(extraction: ResearchExtraction) -> None
             break
 
 
+def _anchor_to_subject(sources: Sequence[SearchSource], subject: str) -> List[SearchSource]:
+    """把标题/摘要里点名了目标主体的来源排到前面。
+
+    子公司登记页、同集团其他实体的债券公告都会出现「注册资本：…」，
+    谁排在前面谁就赢，于是母公司的数字会被子公司的盖掉。可靠性分不出
+    这种区别——两家都是 0.78 的商业登记站。能分出来的是"这条究竟说谁"。
+    """
+    name = re.sub(r"\s+", "", subject or "")
+    if not name:
+        return list(sources)
+
+    def about_subject(source: SearchSource) -> bool:
+        head = re.sub(r"\s+", "", f"{source.title}{source.snippet or ''}")
+        return name in head
+
+    return sorted(sources, key=about_subject, reverse=True)
+
+
 def _backfill_profile_from_sources(extraction: ResearchExtraction, sources: Sequence[SearchSource]) -> None:
     profile = extraction.profile
     if not sources:
@@ -1080,6 +1098,7 @@ def _backfill_profile_from_sources(extraction: ResearchExtraction, sources: Sequ
         key=lambda item: (item.source_type.startswith("structured"), item.reliability, item.fetched, item.search_score),
         reverse=True,
     )
+    ranked = _anchor_to_subject(ranked, profile.company_name)
     for field_name, patterns in profile_rules.items():
         if _is_meaningful_profile_value(getattr(profile, field_name)):
             continue
