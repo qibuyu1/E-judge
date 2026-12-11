@@ -96,7 +96,7 @@ def test_full_research_pipeline_with_mocked_apis(monkeypatch, tmp_path):
     class FakeSearch:
         async def search_identity(self, entity, advanced=False, name_hints=()):
             return SearchRunResult(sources=[identity_source], query_count=1, credits=1, response_seconds=.2)
-        async def search_details(self, entity, company_name, aliases=(), credit_budget=10):
+        async def search_details(self, entity, company_name, aliases=()):
             return SearchRunResult(sources=[detail_source, risk_source], query_count=5, credits=8, response_seconds=.8)
         async def extract_research_sources(self, sources, company_name):
             return SearchRunResult(sources=list(sources), credits=2, response_seconds=.3, provider="Tavily Search + Extract")
@@ -263,7 +263,7 @@ def test_tavily_400_retries_with_minimal_payload(monkeypatch):
     assert "country" not in captured[1]
 
 
-def test_run_plans_never_skips_required_queries_for_local_credit_budget(monkeypatch):
+def test_run_plans_executes_every_distinct_plan(monkeypatch):
     fake_settings = SimpleNamespace(
         tavily_ready=True,
         tavily_base_url="https://api.tavily.com",
@@ -300,7 +300,7 @@ def test_run_plans_never_skips_required_queries_for_local_credit_budget(monkeypa
         SearchPlan("b", "股权", "advanced"),
         SearchPlan("c", "司法", "advanced"),
     ]
-    run = asyncio.run(client.run_plans(plans, entity, ["南京钢铁股份有限公司"], credit_budget=0))
+    run = asyncio.run(client.run_plans(plans, entity, ["南京钢铁股份有限公司"]))
     assert calls == ["工商", "股权", "司法"]
     assert run.query_count == 3
     assert run.credits == 5

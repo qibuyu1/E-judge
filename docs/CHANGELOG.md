@@ -1,8 +1,18 @@
 # 链网E判 变更记录
 
-本文件汇总历史版本变更（v9.2 → v9.8.4）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
+本文件汇总历史版本变更（v9.2 → v9.8.5）与 v9.5.6 自查报告，正文按版本倒序整理、原文保留。
 
 ---
+
+## v9.8.5 · 检索降级与部分失败不再伪装成"一切正常"（审计 26/27/28/29 + 31）
+
+这一版全是同一种毛病：检索被降级、被部分吞掉之后，报告看起来还是"检索完整、没有风险"。
+
+- **部分检索失败不再被记成全部成功**（审计 29）。`run_plans` 原来把 `query_count` 直接写成计划数，`gather(return_exceptions=True)` 之后的失败只往 warnings 里塞一条。实测 9 路计划里 8 路抛错、唯一成功的那条又被相关性过滤掉，返回的是 `query_count=9, credits=1, sources=0` 而且**不抛错**——在信贷初筛里这等价于"9 路检索都做了、没风险"。现在 `query_count` 只累加真正成功的那几路，新增 `SearchRunResult.failed_queries`，只要有失败就在 warnings 里写明"N 路检索失败，本报告仅基于 M 路检索结果，证据完整度已下调"。全部失败仍抛 `TAVILY_ALL_QUERIES_FAILED`。
+- **相关性不再冒充域名权威**（审计 27）。`filter_relevant_sources` 里有一行 `source.reliability = min(1.0, max(reliability, 0.42 + min(score,16)/35))`，把任何过线来源的可信度抬到至少 0.88，把域名权威值直接抹平。而 `extract_sources` 按 `reliability` 降序挑 URL 去抽取正文，于是新闻稿排在企查查（0.78）前面，抢走了正文抽取名额。现在这一行删掉：`reliability` 只表示域名权威，相关性只用于判断"留不留、排多前"。`search_score`（Tavily 自己的相关度）和报告页展示的"相关度 %"都没有变化。
+- **400 降级重试不再丢掉检索范围**（审计 28）。Tavily 返回 400 时会用最小 payload 重发，原来这个最小 payload 把 `include_domains` 也丢了，`credits` 还按原计划的 advanced 记 2 分（实际按 basic 只花 1 分）。后果是"证券主体官方核验"这类限定在巨潮/交易所域名的查询，在重试后悄悄退化成全网搜索，结果却仍带着"官方核验"的标签。现在最小 payload 保留 `include_domains` 与 `include_usage`，`credits` 按降级后的 basic 计，并在 warnings 里明确写"检索参数被拒后已降级重试，检索范围限制可能失效"。
+- **删掉从来没生效过的 `credit_budget`**（审计 26）。这个形参只打一行 "忽略本地软预算" 的日志就继续跑满全部计划，`search_details(credit_budget=5)` 实际花 16–17 credits。留着它就是在承诺一个不存在的预算能力。现在 `run_plans` / `search_details` / `search_followup` / `search_identity` 都不再有这个参数。**如果你在外面调用过这些方法并传了 `credit_budget=`，请删掉这个实参**，否则会 `TypeError`。
+- **安全与计费核心函数终于有测试了**（审计 31）。`_is_public_url`（内网/链路本地地址拦截）、`_is_noise_host`（噪声站点拦截，且 `not4399.com` 这类仿冒域名不能被误杀）、`_reliability`（域标签边界匹配）之前一条断言都没有——审计实测把 `172.2` 改成 `172.3`、把 `in` 改成 `==`、把 credits 写死成 1，测试全绿。新增 `tests/test_v985_search_integrity.py` 覆盖这些函数与上面三条修复。
 
 ## v9.8.4 · 依赖清单只留真正 import 的包、图谱边 id 补齐转义、版本号不再漂移
 

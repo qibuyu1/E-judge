@@ -100,6 +100,7 @@ class SearchPlan:
 class SearchRunResult:
     sources: List[SearchSource] = field(default_factory=list)
     query_count: int = 0
+    failed_queries: int = 0
     credits: int = 0
     response_seconds: float = 0.0
     request_ids: List[str] = field(default_factory=list)
@@ -110,6 +111,7 @@ class SearchRunResult:
         return SearchRunResult(
             sources=merge_sources(self.sources, other.sources),
             query_count=self.query_count + other.query_count,
+            failed_queries=self.failed_queries + other.failed_queries,
             credits=self.credits + other.credits,
             response_seconds=round(self.response_seconds + other.response_seconds, 3),
             request_ids=list(dict.fromkeys([*self.request_ids, *other.request_ids])),
@@ -459,7 +461,10 @@ def filter_relevant_sources(
                 continue
         else:
             score = max(score, settings.minimum_source_relevance + 8)
-        source.reliability = min(1.0, max(source.reliability, 0.42 + min(score, 16) / 35))
+        # relevance 只决定"这条能不能留下、排多前"，不写回 reliability。
+        # reliability 是域名权威值，报告里的可信度、官方来源判定（>=0.90）和
+        # Extract 取 URL 的顺序都依赖它；用相关性把它抬到 0.88 会让新闻稿
+        # 顶掉企查查去抢 Extract 名额。
         scored.append((score, source))
     scored.sort(
         key=lambda item: (
@@ -544,18 +549,12 @@ class TavilySearchClient:
         plans: Sequence[SearchPlan],
         entity: EntityQuery,
         aliases: Sequence[str] = (),
-        *,
-        credit_budget: int | None = None,
     ) -> SearchRunResult:
         if not self.ready:
             raise TavilyConfigurationError("请先在项目根目录 .env 中配置 TAVILY_API_KEY")
         if not plans:
             return SearchRunResult()
 
-        # ``credit_budget`` is retained only for backward compatibility with old
-        # integrations. It is intentionally NOT a hard gate. A local preset must
-        # never stop a valid investigation before Tavily is called. We reduce cost
-        # through de-duplicated focused plans, caching and adaptive follow-ups.
         selected: List[SearchPlan] = []
         seen: set[tuple] = set()
         for plan in plans:
@@ -569,12 +568,6 @@ class TavilySearchClient:
             selected.append(plan)
         if not selected:
             return SearchRunResult()
-        estimated = sum(plan.estimated_credits for plan in selected)
-        if credit_budget is not None and estimated > max(0, credit_budget):
-            logger.info(
-                "忽略本地软预算：计划估算%s credits，旧参数为%s；为保证调查完整性继续执行全部聚焦查询",
-                estimated, credit_budget,
-            )
 
         started = time.perf_counter()
         async with httpx.AsyncClient(timeout=settings.tavily_timeout_seconds) as client:
@@ -582,7 +575,7 @@ class TavilySearchClient:
                 *(self._search(plan, client=client) for plan in selected),
                 return_exceptions=True,
             )
-        result = SearchRunResult(query_count=len(selected), response_seconds=round(time.perf_counter() - started, 3))
+        result = SearchRunResult(response_seconds=round(time.perf_counter() - started, 3))
         failed = 0
         for plan, batch in zip(selected, batches):
             if isinstance(batch, Exception):
@@ -594,11 +587,19 @@ class TavilySearchClient:
                     result.warnings.append(f"{plan.purpose}：{type(batch).__name__}")
                     logger.exception("Tavily查询异常 [%s]", plan.purpose)
                 continue
+            # query_count 只记真正成功的那几路。记成计划数会让"9 路检索里 8 路失败"
+            # 在报告里看起来像"9 路都做了、没风险"。
+            result.query_count += batch.query_count
             result.credits += batch.credits
             result.request_ids.extend(batch.request_ids)
             result.sources.extend(batch.sources)
             result.warnings.extend(batch.warnings)
 
+        result.failed_queries = failed
+        if failed:
+            result.warnings.append(
+                f"{failed} 路检索失败，本报告仅基于 {result.query_count} 路检索结果，证据完整度已下调"
+            )
         result.sources = filter_relevant_sources(merge_sources(result.sources), entity, aliases)
         result.request_ids = list(dict.fromkeys(result.request_ids))
         result.warnings = list(dict.fromkeys(result.warnings))
@@ -614,8 +615,7 @@ class TavilySearchClient:
         name_hints: Sequence[str] = (),
     ) -> SearchRunResult:
         plans = build_identity_plan(entity, advanced=advanced, name_hints=name_hints)
-        identity_budget = 2 if entity.query_type == "stock_code" else (2 if advanced else 1)
-        first = await self.run_plans(plans, entity, name_hints, credit_budget=identity_budget)
+        first = await self.run_plans(plans, entity, name_hints)
         if first.sources or advanced:
             return first
 
@@ -633,7 +633,6 @@ class TavilySearchClient:
             [SearchPlan(fallback_query, "企业身份补查", "fast", settings.tavily_max_results_identity, "general")],
             entity,
             name_hints,
-            credit_budget=1,
         )
         return first.merge(fallback)
 
@@ -642,11 +641,9 @@ class TavilySearchClient:
         entity: EntityQuery,
         company_name: str,
         aliases: Sequence[str] = (),
-        *,
-        credit_budget: int = 5,
     ) -> SearchRunResult:
         plans = build_detail_plans(entity, company_name, aliases)
-        return await self.run_plans(plans, entity, [company_name, *aliases], credit_budget=credit_budget)
+        return await self.run_plans(plans, entity, [company_name, *aliases])
 
     async def search_followup(
         self,
@@ -657,7 +654,6 @@ class TavilySearchClient:
         need_profile: bool = False,
         need_relationships: bool = False,
         need_risk: bool = False,
-        credit_budget: int = 2,
     ) -> SearchRunResult:
         plans = build_followup_plans(
             entity,
@@ -666,15 +662,18 @@ class TavilySearchClient:
             need_relationships=need_relationships,
             need_risk=need_risk,
         )
-        return await self.run_plans(plans, entity, [company_name, *aliases], credit_budget=credit_budget)
+        return await self.run_plans(plans, entity, [company_name, *aliases])
 
     async def debug_search(self, query: str) -> SearchRunResult:
         entity = parse_entity_query(query)
         return await self.search_identity(entity, advanced=False)
 
     def _payload(self, plan: SearchPlan, *, minimal: bool = False) -> Dict[str, object]:
-        # Minimal mode deliberately uses only long-established parameters. It is the
-        # automatic fallback for any Tavily HTTP 400 validation error.
+        # Minimal mode deliberately drops the fragile parameters. It is the automatic
+        # fallback for any Tavily HTTP 400 validation error.  ``include_domains`` and
+        # ``include_usage`` are kept even here: dropping the domain allow-list would
+        # silently turn an official-site check into a plain open-web search while the
+        # results still carried the "official verification" label.
         payload: Dict[str, object] = {
             "query": plan.query[:390],
             "search_depth": "basic" if minimal else plan.search_depth,
@@ -682,7 +681,10 @@ class TavilySearchClient:
             "topic": "general" if minimal else plan.topic,
             "include_answer": False,
             "include_raw_content": False if minimal else settings.tavily_include_raw_content,
+            "include_usage": True,
         }
+        if plan.include_domains:
+            payload["include_domains"] = list(plan.include_domains)
         if minimal:
             return payload
         payload.update(
@@ -690,11 +692,8 @@ class TavilySearchClient:
                 "include_images": False,
                 "exclude_domains": sorted(NOISE_HOSTS),
                 "exact_match": plan.exact_match,
-                "include_usage": True,
             }
         )
-        if plan.include_domains:
-            payload["include_domains"] = list(plan.include_domains)
         if plan.topic == "general" and settings.tavily_country and plan.search_depth in {"basic", "advanced"}:
             payload["country"] = settings.tavily_country
         if plan.search_depth == "advanced":
@@ -708,6 +707,7 @@ class TavilySearchClient:
         payload = self._payload(plan)
         owns_client = client is None
         request_client = client or httpx.AsyncClient(timeout=settings.tavily_timeout_seconds)
+        downgraded = False
         try:
             response = await self._post_search(request_client, payload)
             if response.status_code == 400:
@@ -715,6 +715,7 @@ class TavilySearchClient:
                 # parameter-validation failures without exposing HTTP 400 to the UI.
                 detail = self._error_detail(response)
                 logger.warning("Tavily 400, retrying with minimal payload: %s", detail)
+                downgraded = True
                 response = await self._post_search(request_client, self._payload(plan, minimal=True))
         except httpx.TimeoutException as exc:
             raise TavilySearchError(
@@ -783,9 +784,13 @@ class TavilySearchClient:
             )
 
         usage = data.get("usage") or {}
-        credits = int(usage.get("credits") or plan.estimated_credits)
+        # 降级重试后实际按 basic 计费（1 credit），不能再记成原计划的 advanced 2 credits。
+        fallback_credits = 1 if downgraded else plan.estimated_credits
+        credits = int(usage.get("credits") or fallback_credits)
         request_id = _clean_text(data.get("request_id"))
         warnings: List[str] = []
+        if downgraded:
+            warnings.append(f"{plan.purpose}：检索参数被拒后已降级重试，检索范围限制可能失效")
         if not rows:
             warnings.append(f"{plan.purpose}未返回可用结果")
         return SearchRunResult(
