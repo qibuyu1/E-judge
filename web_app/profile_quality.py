@@ -17,6 +17,18 @@ _PLACEHOLDERS = {
 }
 _COMPANY_SUFFIX = r"(?:股份有限公司|有限责任公司|集团有限公司|有限公司)"
 
+# GB 32100-2015《法人和其他组织统一社会信用代码编码规则》：
+# 字符集去掉易混字母 I/O/S/V/Z，共 31 个符号；前 17 位按固定权重加权求和后取模定位校验位。
+_CREDIT_ALPHABET = "0123456789ABCDEFGHJKLMNPQRTUWXY"
+_CREDIT_WEIGHTS = (1, 3, 9, 27, 19, 26, 16, 17, 20, 29, 25, 13, 8, 24, 10, 30, 28)
+
+
+def _credit_code_valid(code: str) -> bool:
+    if len(code) != 18 or any(char not in _CREDIT_ALPHABET for char in code):
+        return False
+    total = sum(_CREDIT_ALPHABET.index(char) * weight for char, weight in zip(code[:17], _CREDIT_WEIGHTS))
+    return code[17] == _CREDIT_ALPHABET[(31 - total % 31) % 31]
+
 
 def _balanced(value: str) -> bool:
     return value.count("(") == value.count(")") and value.count("（") == value.count("）")
@@ -100,7 +112,11 @@ def profile_value_quality(field: str, value: Any) -> float:
     if not clean:
         return 0.0
     score = 1.0
-    if field in {"credit_code", "stock_code", "legal_person", "registered_capital", "established_date"}:
+    if field == "credit_code":
+        # 校验位通过的信用代码才算强证据；非法码只拿字符串基线分，避免合并时压过合法码。
+        if _credit_code_valid(clean):
+            score += 1.0
+    elif field in {"stock_code", "legal_person", "registered_capital", "established_date"}:
         score += 1.0
     if field == "registered_address" and any(token in clean for token in ("省", "市", "区", "县")):
         score += 0.8
